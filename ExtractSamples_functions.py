@@ -30,6 +30,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from loguru import logger
+from sample_ids import ID_DTYPES
 
 
 def extract_clinical_samples(file_path: str,
@@ -52,10 +53,10 @@ def extract_clinical_samples(file_path: str,
         None
 
     """
-    file = pd.read_csv(file_path, sep="\t")
+    file = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
     idx_sample=np.argwhere(file.to_numpy() == "SAMPLE_ID")[0][1]
     header = file.loc[0:3, :]
-    file = pd.read_csv(file_path, sep="\t")
+    file = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
     extracted = file[file.iloc[:, idx_sample].astype(str).isin(sample_ids)]
 
     extracted = pd.concat([header,extracted])
@@ -86,9 +87,9 @@ def extract_clinical_patient(oldpath: str,
 
     """
     file = pd.read_csv(
-        (Path(oldpath) / "data_clinical_patient.txt"), sep="\t", header=None)
+        (Path(oldpath) / "data_clinical_patient.txt"), sep="\t", header=None, dtype=ID_DTYPES)
     sample = pd.read_csv(
-        (Path(oldpath) / "data_clinical_sample.txt"), sep="\t")
+        (Path(oldpath) / "data_clinical_sample.txt"), sep="\t", dtype=ID_DTYPES)
 
     idx_sample=np.argwhere(sample.to_numpy() == "SAMPLE_ID")[0][1]
     idx_patient=np.argwhere(sample.to_numpy() == "PATIENT_ID")[0][1]
@@ -126,7 +127,7 @@ def extract_cna_hg19(file_path: str,
         None
 
     """
-    file = pd.read_csv(file_path, sep="\t")
+    file = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
     extracted = file[file["ID"].astype(str).isin(sample_ids)]
     outpath=Path(output_folder) / "data_cna_hg19.seg"
     extracted.to_csv(outpath, index=False, sep="\t")
@@ -146,7 +147,7 @@ def extract_cna_hg19_fc(file_path: str,
         None
 
     """
-    file = pd.read_csv(file_path, sep="\t")
+    file = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
     extracted = file[file["ID"].astype(str).isin(sample_ids)]
     outpath=Path(output_folder) / "data_cna_hg19.seg.fc.txt"
     extracted.to_csv(outpath, index=False, sep="\t")
@@ -170,7 +171,7 @@ def extract_cna(file_path: str,
         None
 
     """
-    file = pd.read_csv(file_path, sep="\t", index_col=0)
+    file = pd.read_csv(file_path, sep="\t", index_col=0, dtype=ID_DTYPES)
     columns_to_keep = [sample for sample in sample_ids if sample in file.columns]
     extracted = file.loc[:, columns_to_keep]
     extracted = extracted.loc[(extracted != 0).any(axis=1)]
@@ -220,7 +221,7 @@ def extract_sv(file_path: str,
         None
 
     """
-    old_file=pd.read_csv(file_path,sep="\t")
+    old_file=pd.read_csv(file_path,sep="\t", dtype=ID_DTYPES)
     new_file=old_file[old_file["Sample_Id"].isin(sample_ids)]
     outpath=Path(output_folder) / "data_sv.txt"
     new_file.to_csv(outpath,sep="\t",index=False)
@@ -257,7 +258,7 @@ def check_sample_list(extract_path: str, oldpath: str) -> None:
         all_samples_to_extract = {sample.strip() for sample in sample_list}
 
         sample = pd.read_csv(
-            (Path(oldpath) / "data_clinical_sample.txt"), sep="\t", skiprows=4)
+            (Path(oldpath) / "data_clinical_sample.txt"), sep="\t", skiprows=4, dtype=ID_DTYPES)
         old_samples = set(sample["SAMPLE_ID"])
 
         if not any(sample in old_samples for sample in all_samples_to_extract):
