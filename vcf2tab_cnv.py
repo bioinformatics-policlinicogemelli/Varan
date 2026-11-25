@@ -36,6 +36,7 @@ from pathlib import Path
 
 import pandas as pd
 from loguru import logger
+from sample_ids import ID_DTYPES
 
 
 def is_positive(number: float, sample: str) -> bool:
@@ -296,7 +297,7 @@ def vcf_to_table_fc(sample_info_path: Path, vcf_file: str, table_file: str, samp
     tc_available = False
     sample_tc = None
     if sample_info_path.exists():
-        tc_tbl = pd.read_csv(Path(sample_info_path, "sample.tsv"), sep="\t")
+        tc_tbl = pd.read_csv(Path(sample_info_path, "sample.tsv"), sep="\t", dtype=ID_DTYPES)
         if "TC" in tc_tbl.columns:
             tc_available = True
             tc_row = tc_tbl[tc_tbl["SAMPLE_ID"] == sample]
@@ -400,7 +401,7 @@ def load_table(file_path: str) -> pd.DataFrame:
         DataFrame containing the table contents.
 
     """
-    return pd.read_csv(file_path, sep="\t", header=0)
+    return pd.read_csv(file_path, sep="\t", header=0, dtype=ID_DTYPES)
 
 
 def main(my_input: str, my_output: str, sample: str, mode: str) -> None:
