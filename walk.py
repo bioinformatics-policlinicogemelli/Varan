@@ -47,6 +47,7 @@ import vcf2tab_cnv
 import vcf_filter
 import vep_tools
 from filter_clinvar import check_bool, filter_oncokb
+from vendor_adapters import get_adapter
 from versioning import get_newest_version, get_version_list
 
 config = ConfigParser()
@@ -592,6 +593,32 @@ def vcf_filtering(sid_path: dict,
     return sid_path_filtered
 
 
+def vendor_retain_info(vcf_path: str) -> list[str]:
+    """Return the INFO fields a vendor adapter asked to keep in the MAF.
+
+    Vendor adapters (see vendor_adapters/) mark the INFO fields holding the
+    vendor's own annotation with a `##varan_retain_info=ID1,ID2` header
+    line, so vcf2maf carries them into the MAF next to VEP's annotation.
+    VCFs without that line (all native Illumina input) get an empty list,
+    so their vcf2maf command line is unchanged.
+
+    Args:
+        vcf_path (str): Path to the VCF given to vcf2maf.
+
+    Returns:
+        list[str]: INFO field IDs, empty if none was requested.
+
+    """
+    with Path(vcf_path).open() as vcf:
+        for line in vcf:
+            if not line.startswith("##"):
+                break
+            if line.startswith("##varan_retain_info="):
+                ids = line.split("=", 1)[1].strip()
+                return [x.strip() for x in ids.split(",") if x.strip()]
+    return []
+
+
 def vcf2maf_constructor(v: str,
                         temporary: str,
                         output_folder: str) -> list:
@@ -648,6 +675,10 @@ def vcf2maf_constructor(v: str,
     cl.append(str(temporary))
     cl.append("--retain-fmt")
     cl.append("GT,GQ,AD,DP,VF,AF")
+    retain_info = vendor_retain_info(v)
+    if retain_info:
+        cl.append("--retain-info")
+        cl.append(",".join(retain_info))
     cl.append("--vep-path")
     cl.append(VEP_PATH)
     for tool, option in (("samtools", "--samtools-exec"),
@@ -1636,7 +1667,8 @@ def fill_from_file(
     table_dict_patient: dict[str, list],
     file_input_clinical: pd.DataFrame,
     msi_thr: str,
-    tmb_thr: dict[str, str]) -> dict[str, list]:
+    tmb_thr: dict[str, str],
+    keep_given: bool = False) -> dict[str, list]:
     """Populate clinical table dictionary with MSI and TMB values and statuses.
 
     Args:
@@ -1644,26 +1676,42 @@ def fill_from_file(
         file_input_clinical (pd.DataFrame): Clinical input with SAMPLE_ID, MSI, TMB.
         msi_thr (str): Threshold condition string for MSI (used with eval).
         tmb_thr (dict): Map of TMB categories to threshold conditions.
+        keep_given (bool): Keep the MSI_THR/TMB_THR already in the input
+            instead of recomputing them; only blank ones are computed.
+            Set for vendor adapter input, whose MSI_THR/TMB_THR are the
+            vendor's own calls (its MSI score is not on the scale of
+            conf.ini's THRESHOLD_MSI). Defaults to False: native input
+            keeps its historical behavior (always recomputed).
 
     Returns:
         dict: Updated clinical data dictionary.
 
     """
-    for k, m, t in zip(
+    def given(column: str, index: int) -> str:
+        if not keep_given or column not in file_input_clinical.columns:
+            return ""
+        value = file_input_clinical[column].iloc[index]
+        return "" if pd.isna(value) else str(value).strip()
+
+    for i, (k, m, t) in enumerate(zip(
         file_input_clinical["SAMPLE_ID"],
         file_input_clinical["MSI"],
-        file_input_clinical["TMB"]):
+        file_input_clinical["TMB"])):
         table_dict_patient[k].append(m)
         table_dict_patient[k].append(t)
 
-        if np.isnan(float(m)):
+        if given("MSI_THR", i):
+            table_dict_patient[k].append(given("MSI_THR", i))
+        elif np.isnan(float(m)):
             table_dict_patient[k].append("NA")
         elif eval("float(m)" + msi_thr):
             table_dict_patient[k].append("Stable")
         else:
             table_dict_patient[k].append("Unstable")
 
-        if not np.isnan(float(t)):
+        if given("TMB_THR", i):
+            table_dict_patient[k].append(given("TMB_THR", i))
+        elif not np.isnan(float(t)):
             for _k, _v in tmb_thr.items():
                 if eval("float(t)" + _v):
                     table_dict_patient[k].append(_k)
@@ -2013,6 +2061,46 @@ def build_exon_df(output_folder: Path, exonic, sample_id: str) -> pd.DataFrame:
     return pd.DataFrame([row])
 
 
+def run_vendor_adapter(adapter, input_path: list, output_folder: str) -> list:
+    """Convert a vendor export folder into Varan's file input.
+
+    Called by walk_folder() when conf.ini's [Vendor] PIPELINE names a
+    vendor adapter: `-i`'s first element is then the vendor's export
+    folder. The adapter writes per-sample VCFs, sample.tsv and patient.tsv
+    under `<study>/temp/vendor_input/` (temp/ is removed at the end of a
+    successful run, like the copies transform_input() makes), and the run
+    continues exactly as if `-i` had been given that sample.tsv.
+
+    Args:
+        adapter: The vendor adapter module (see vendor_adapters/).
+        input_path (list): The `-i` arguments: export folder, then
+            optionally a patient.tsv and a fusion file, which take
+            precedence over the adapter's own.
+        output_folder (str): The study folder.
+
+    Returns:
+        list: [sample.tsv, patient.tsv or "", fusion file or ""], the shape
+        input_extraction_file() expects.
+
+    """
+    out_dir = Path(output_folder) / "temp" / "vendor_input"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    logger.info(f"Converting {input_path[0]} with the '{adapter.NAME}' "
+                "vendor adapter...")
+    result = adapter.run(input_path[0], str(out_dir))
+
+    patient_tsv = result.get("patient_tsv", "")
+    fusion_tsv = result.get("fusion_tsv", "")
+    if len(input_path) > 1 and input_path[1].strip():
+        patient_tsv = input_path[1].strip()
+        logger.info(f"Using the patient file given with -i: {patient_tsv}")
+    if len(input_path) > 2 and input_path[2].strip():  # noqa: PLR2004
+        fusion_tsv = input_path[2].strip()
+        logger.info(f"Using the fusion file given with -i: {fusion_tsv}")
+    return [result["sample_tsv"], patient_tsv, fusion_tsv]
+
+
 def walk_folder(
     input_path: list,
     multiple: bool,
@@ -2050,6 +2138,12 @@ def walk_folder(
 
     config.read(conf_path())
 
+    # conf.ini [Vendor] PIPELINE: None for native Illumina input (no
+    # [Vendor] section, blank, illumina_solid/illumina_liquid), else the
+    # adapter that converts -i (a vendor export folder) - see
+    # run_vendor_adapter().
+    adapter = get_adapter(config.get("Vendor", "PIPELINE", fallback=""))
+
     if not Path(input_path[0]).exists():
         msg = f"No valid file/folder {input_path} found. Check your input path"
         raise FileNotFoundError(msg)
@@ -2057,11 +2151,15 @@ def walk_folder(
     global isinputfile
 
     path = Path(input_path[0])
-    if path.is_dir():
+    if adapter is not None:
+        # The adapter writes a sample.tsv: continue as file input.
+        isinputfile = True
+    elif path.is_dir():
         isinputfile = False
     elif path.is_file():
         isinputfile = True
-    validate_input(oncokb, vcf_type, filters, cancer, input_path[0])
+    if adapter is None:
+        validate_input(oncokb, vcf_type, filters, cancer, input_path[0])
 
 
     ###############################
@@ -2071,7 +2169,11 @@ def walk_folder(
     if not resume or not (Path(output_folder) / "temp").exists():
         output_folder = create_folder(output_folder, overwrite_output, resume)
     else:
-        get_version_list(output_folder)   
+        get_version_list(output_folder)
+
+    if adapter is not None:
+        input_path = run_vendor_adapter(adapter, input_path, output_folder)
+        validate_input(oncokb, vcf_type, filters, cancer, input_path[0])
 
     if not isinputfile:
         input_folder = input_path[0]
@@ -2372,7 +2474,8 @@ def walk_folder(
             msi_sites_thr, msi_thr, tmb_thr)
     else:
         new_table_dict_patient = fill_from_file(
-            table_dict_patient, file_input_sample, msi_thr, tmb_thr)
+            table_dict_patient, file_input_sample, msi_thr, tmb_thr,
+            keep_given=adapter is not None)
         combined_dict = {}
 
     write_clinical_sample(clin_sample_path, output_folder, new_table_dict_patient)

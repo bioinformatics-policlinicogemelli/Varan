@@ -393,7 +393,22 @@ HEADER_PATIENT_TYPE = &lt; ['string','string',...] &gt;</pre>
             <p>In this section, it's possible to insert manual notes that will appear in the <i>report_VARAN.html</i> file.</p>
             <pre>[Annotations]
 ANNOTATIONS = &lt; ['string','string',...] &gt;</pre>
-            
+
+            <h6>Vendor</h6>
+            <p>Which pipeline produced the input given with <code>-i</code>. Leave it empty (or omit the section) for Illumina input, used as described above.</p>
+            <pre>[Vendor]
+PIPELINE = &lt; empty | illumina_solid | illumina_liquid | sophia_solid &gt;</pre>
+            <p>With <code>PIPELINE = sophia_solid</code>, <code>-i</code> is a SOPHiA DDM export folder (one <i>report_*.json</i> per sample, with its <i>sample_*</i> and <i>interpretation_*</i> folders, and optionally <i>reported.txt</i>). Varan converts it before the analysis:</p>
+            <ul>
+                <li>SAMPLE_ID is SOPHiA's sample reference (e.g. <i>2026000001_DNA</i>), PATIENT_ID the SOPHiA patient identifier; ONCOTREE_CODE is taken from the diagnosis via <i>dict.csv</i> (else <code>-c</code> is used).</li>
+                <li>SNVs and indels come from the full variant table, with SOPHiA's FILTER column (use <code>-f d</code> to keep only SOPHiA PASS calls) and SOPHiA's own annotation kept in the mutation table as SOPHIA_* columns.</li>
+                <li>CNVs come from the gene CNV table (fold change = copy number / 2), TC from the tumor cell percentage.</li>
+                <li>MSI and TMB values and their status (MSI_THR, TMB_THR) are SOPHiA's own and are not recomputed from the [MSI]/[TMB] thresholds.</li>
+                <li>QC metrics (depth, contamination, coverage, on-target reads) and SOPHiA pipeline versions are added to <i>data_clinical_sample.txt</i>.</li>
+                <li>Samples whose patient is not listed in <i>reported.txt</i> (when present) are left out. Fusions are not imported yet.</li>
+            </ul>
+            <p>A <i>patient.tsv</i> or fusion file given as second or third <code>-i</code> argument replaces the one built from the export.</p>
+
             <h4 id="launch-varan1">Launch Varan</h4>
 
             <h5 id="options1">Options</h5>
