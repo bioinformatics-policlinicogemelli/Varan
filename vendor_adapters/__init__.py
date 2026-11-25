@@ -4,7 +4,7 @@ vendor output into Varan's `sample.tsv` / `patient.tsv` input shape.
 A vendor is selected only in conf.ini, never on the command line:
 
     [Vendor]
-    PIPELINE = sophia_solid
+    PIPELINE = sophia_solid    (or guardant_liquid)
 
 With no [Vendor] section, a blank PIPELINE, or one of the native Illumina
 values (`illumina_solid`, `illumina_liquid`), Varan behaves exactly as it
@@ -27,9 +27,10 @@ interface above (reusing `vendor_adapters/common.py` where its helpers
 fit), then add it to `ADAPTERS` below.
 """
 
-from vendor_adapters import sophia
+from vendor_adapters import guardant, sophia
 
 ADAPTERS = {
+    guardant.NAME: guardant,
     sophia.NAME: sophia,
 }
 

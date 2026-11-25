@@ -27,13 +27,14 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from loguru import logger
 
-# Varan's own data_sv.txt column shape (Sample_Id/SV_Status/Site1_Hugo_Symbol/
-# Site2_Hugo_Symbol are the ones fill_fusion_from_temp() in walk.py actually
-# requires; the rest are carried through as-is). This is Varan's ingestion
-# contract, not a vendor's - shared by every adapter.
-FUSION_TABLE_HEADER = ("Sample_Id\tSV_Status\tClass\tSite1_Hugo_Symbol\t"
-                       "Site2_Hugo_Symbol\tNormal_Paired_End_Read_Count\t"
-                       "Event_Info\tRNA_Support\n")
+import sv_columns
+
+# Varan's own data_sv.txt column shape (sv_columns.FUSION_COLUMNS): the
+# supporting read count goes to Tumor_Variant_Count, the only column
+# fill_fusion_from_temp() in walk.py applies the minimum read count to.
+# This is Varan's ingestion contract, not a vendor's - shared by every
+# adapter.
+FUSION_TABLE_HEADER = "\t".join(sv_columns.FUSION_COLUMNS) + "\n"
 
 # Varan's Templates/sample.tsv column order (see Templates/sample.tsv /
 # Templates/sample_guardant_example.tsv). Any additional column a vendor
@@ -183,10 +184,18 @@ def append_fusions_to_table(fusion_table_path: str, sample_id: str,
         if is_new:
             f.write(FUSION_TABLE_HEADER)
         for fus in fusions:
-            f.write(
-                f"{sample_id}\tSOMATIC\tFUSION\t{fus['gene_a']}\t"
-                f"{fus['gene_b']}\t{fus['supp']}\t"
-                f"{fus['gene_a']}-{fus['gene_b']} Fusion\tYes\n")
+            row = {
+                "Sample_Id": sample_id, "SV_Status": "SOMATIC",
+                "Class": "FUSION",
+                "Site1_Hugo_Symbol": fus["gene_a"],
+                "Site2_Hugo_Symbol": fus["gene_b"],
+                sv_columns.READ_COUNT: fus["supp"],
+                "Event_Info": f"{fus['gene_a']}-{fus['gene_b']} Fusion",
+                # Guardant360 calls fusions from cfDNA, not RNA.
+                "RNA_Support": "No",
+            }
+            f.write("\t".join(str(row.get(col, ""))
+                              for col in sv_columns.FUSION_COLUMNS) + "\n")
 
 
 def get_incremental_report_path(base_dir: str, run_id: str) -> str:

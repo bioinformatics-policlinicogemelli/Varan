@@ -397,7 +397,7 @@ ANNOTATIONS = &lt; ['string','string',...] &gt;</pre>
             <h6>Vendor</h6>
             <p>Which pipeline produced the input given with <code>-i</code>. Leave it empty (or omit the section) for Illumina input, used as described above.</p>
             <pre>[Vendor]
-PIPELINE = &lt; empty | illumina_solid | illumina_liquid | sophia_solid &gt;</pre>
+PIPELINE = &lt; empty | illumina_solid | illumina_liquid | sophia_solid | guardant_liquid &gt;</pre>
             <p>With <code>PIPELINE = sophia_solid</code>, <code>-i</code> is a SOPHiA DDM export folder (one <i>report_*.json</i> per sample, with its <i>sample_*</i> and <i>interpretation_*</i> folders, and optionally <i>reported.txt</i>). Varan converts it before the analysis:</p>
             <ul>
                 <li>SAMPLE_ID is SOPHiA's sample reference (e.g. <i>2026000001_DNA</i>), PATIENT_ID the SOPHiA patient identifier; ONCOTREE_CODE is taken from the diagnosis via <i>dict.csv</i> (else <code>-c</code> is used).</li>
@@ -407,7 +407,8 @@ PIPELINE = &lt; empty | illumina_solid | illumina_liquid | sophia_solid &gt;</pr
                 <li>QC metrics (depth, contamination, coverage, on-target reads) and SOPHiA pipeline versions are added to <i>data_clinical_sample.txt</i>.</li>
                 <li>Samples whose patient is not listed in <i>reported.txt</i> (when present) are left out. Fusions are not imported yet.</li>
             </ul>
-            <p>A <i>patient.tsv</i> or fusion file given as second or third <code>-i</code> argument replaces the one built from the export.</p>
+            <p>With <code>PIPELINE = guardant_liquid</code>, <code>-i</code> is a Guardant360 selection TSV (one row per sample: <i>sample_id</i> and the paths, local or s3://, of its <i>vcf_path</i>, <i>xml_path</i>, <i>cnv_call_path</i>, <i>msi_call_path</i>, <i>fusion_call_path</i>; <i>patient_id</i> and <i>oncotree_code</i> can replace the XML) or a Guardant run folder on S3. Each sample's VCF is split into SNV and CNV VCFs, MSI comes from the MSI call file and fusions from the fusion call file.</p>
+            <p>A <i>patient.tsv</i> or fusion file given as second or third <code>-i</code> argument replaces the one built from the vendor input.</p>
 
             <h4 id="launch-varan1">Launch Varan</h4>
 
