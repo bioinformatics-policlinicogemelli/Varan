@@ -40,6 +40,7 @@ import pandas as pd
 import vep_tools
 import versioning
 from filter_clinvar import check_bool
+from sample_ids import ID_DTYPES
 
 config = ConfigParser()
 config.read(conf_path())
@@ -216,7 +217,7 @@ def ghost_sample(output_folder: str) -> list[str]:
 
     all_path = output_path / "data_clinical_sample.txt"
     if all_path.exists():
-        all_df = pd.read_csv(all_path, sep="\t", header=4)
+        all_df = pd.read_csv(all_path, sep="\t", header=4, dtype=ID_DTYPES)
         all_samples = set(all_df["SAMPLE_ID"])
     else:
         all_samples = set()
@@ -253,7 +254,7 @@ def get_samples(file: str, sample_list: set[str], output_folder: str) -> set[str
     """
     path = Path(output_folder) / file
     if path.exists():
-        dataframe = pd.read_csv(path, sep="\t", low_memory=False)
+        dataframe = pd.read_csv(path, sep="\t", low_memory=False, dtype=ID_DTYPES)
         if file == "data_mutations_extended.txt":
             samples = set(dataframe["Tumor_Sample_Barcode"])
         elif file == "data_cna.txt":
@@ -344,7 +345,7 @@ def write_report_main(
 
         if actual_version != 1:
             if Path(old_file).exists():
-                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4)
+                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4, dtype=ID_DTYPES)
 
                 old_samples = set(old_clin_sam["SAMPLE_ID"])
                 old_patients = set(old_clin_sam["PATIENT_ID"])
@@ -681,7 +682,7 @@ def parse_clinical_sample(output_folder: str) -> tuple[set[str], set[str], int, 
     if not path.exists():
         return set(), set(), 0, 0
 
-    clin_sam = pd.read_csv(path, sep="\t", header=4)
+    clin_sam = pd.read_csv(path, sep="\t", header=4, dtype=ID_DTYPES)
     samples = set(clin_sam["SAMPLE_ID"])
     patients = set(clin_sam["PATIENT_ID"])
     return samples, patients, len(samples), len(patients)
@@ -887,7 +888,7 @@ new_study: Path, number_for_graph: int) -> None:
 
         if actual_version != 1:
             if Path(old_file).exists():
-                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4)
+                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4, dtype=ID_DTYPES)
 
                 old_samples = set(old_clin_sam["SAMPLE_ID"])
                 old_patients = set(old_clin_sam["PATIENT_ID"])
@@ -917,9 +918,9 @@ new_study: Path, number_for_graph: int) -> None:
     sv_2 = Path(case_list2) / "cases_sv.txt"
 
     clin_sam_old_df = pd.read_csv(Path(original_study) / "data_clinical_sample.txt",\
-    sep="\t")
+    sep="\t", dtype=ID_DTYPES)
     clin_sam_new_df = pd.read_csv(Path(updating_with) / "data_clinical_sample.txt",\
-    sep="\t")
+    sep="\t", dtype=ID_DTYPES)
 
     updated_clin_pat = (
         set(clin_sam_old_df.iloc[4:, 1]) & set(clin_sam_new_df.iloc[4:, 1])
@@ -1348,7 +1349,7 @@ def compare_sample_file_update(
 
     """
     clin_sam_output_df = pd.read_csv(
-        Path(outputfolder) / "data_clinical_sample.txt", sep="\t")
+        Path(outputfolder) / "data_clinical_sample.txt", sep="\t", dtype=ID_DTYPES)
 
     if Path(file1).exists() and Path(file2).exists():
         samples_file1 = extract_sample_list(file1)
@@ -1434,7 +1435,7 @@ def write_report_extract(original_study: str, new_study: str,
 
         if actual_version != 1:
             if Path(old_file).exists():
-                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4)
+                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4, dtype=ID_DTYPES)
 
                 old_samples = set(old_clin_sam["SAMPLE_ID"])
                 old_patients = set(old_clin_sam["PATIENT_ID"])
@@ -1779,7 +1780,7 @@ def compare_sample_file_extract(
 
     """
     outputfolder = Path(outputfolder)
-    clin_sam_new_df = pd.read_csv(outputfolder / "data_clinical_sample.txt", sep="\t")
+    clin_sam_new_df = pd.read_csv(outputfolder / "data_clinical_sample.txt", sep="\t", dtype=ID_DTYPES)
 
     if Path(file1).exists() and Path(file2).exists():
         samples_file1 = extract_sample_list(file1)
@@ -1863,7 +1864,7 @@ def write_report_remove(
 
         if actual_version != 1:
             if Path(old_file).exists():
-                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4)
+                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4, dtype=ID_DTYPES)
 
                 old_samples = set(old_clin_sam["SAMPLE_ID"])
                 old_patients = set(old_clin_sam["PATIENT_ID"])
@@ -2205,7 +2206,7 @@ def compare_sample_file_remove(
 
     """
     outputfolder = Path(outputfolder)
-    clin_sam_new_df = pd.read_csv(outputfolder / "data_clinical_sample.txt", sep="\t")
+    clin_sam_new_df = pd.read_csv(outputfolder / "data_clinical_sample.txt", sep="\t", dtype=ID_DTYPES)
 
     if Path(file1).exists() and Path(file2).exists():
         samples_file1 = extract_sample_list(file1)

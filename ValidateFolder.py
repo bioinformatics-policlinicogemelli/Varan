@@ -56,6 +56,7 @@ from loguru import logger
 from Create_graphs import create_barplots
 from filter_clinvar import check_bool
 from write_report import write_report_main
+from sample_ids import ID_DTYPES
 
 config = ConfigParser()
 config_file = config.read(conf_path())
@@ -327,7 +328,7 @@ def copy_maf(oldpath: str, output: str, copy_maf: bool, zip_maf: bool) -> None:
         return
 
     clin_sample = pd.read_csv(
-        Path(output) / "data_clinical_sample.txt", sep="\t", header=4)
+        Path(output) / "data_clinical_sample.txt", sep="\t", header=4, dtype=ID_DTYPES)
     sample_ids = clin_sample["SAMPLE_ID"]
 
     maf_dir = Path(oldpath) / "maf"
@@ -498,7 +499,7 @@ def check_all_data(output_folder: str | Path) -> None:
         file_path = output_folder / filename
         if file_path.exists():
             try:
-                file_df = pd.read_csv(file_path, sep="\t")
+                file_df = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
                 if len(file_df) < 1:
                     file_path.unlink()
             except Exception as e:

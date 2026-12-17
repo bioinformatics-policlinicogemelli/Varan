@@ -48,6 +48,7 @@ import vcf_filter
 import vep_tools
 from filter_clinvar import check_bool, filter_oncokb
 from versioning import get_newest_version, get_version_list
+from sample_ids import ID_DTYPES
 
 config = ConfigParser()
 config_file = config.read(conf_path())
@@ -156,11 +157,11 @@ def reshape_cna(my_input: str,
     my_input_path = Path(my_input)
     output_path = Path(output_dir) / "temp_cna.txt"
     if not os.path.is_file(my_input_path):
-        input_file = pd.read_csv(my_input_path / "sample.tsv", sep="\t")
+        input_file = pd.read_csv(my_input_path / "sample.tsv", sep="\t", dtype=ID_DTYPES)
     else:
-        input_file = pd.read_csv(my_input_path, sep="\t")
+        input_file = pd.read_csv(my_input_path, sep="\t", dtype=ID_DTYPES)
 
-    cna_df = pd.read_csv(cna_df_path, sep="\t")
+    cna_df = pd.read_csv(cna_df_path, sep="\t", dtype=ID_DTYPES)
 
     cna_df=cna_df.rename({"ID":"Tumor_Sample_Barcode","gene":"Hugo_Symbol"},
                          axis=1)
@@ -201,7 +202,7 @@ def annotate_cna(path_cna: str, output_folder: str) -> None:
         "-f", "individual"]
     subprocess.run(cmd, check=True)
 
-    cna = pd.read_csv(out, sep="\t", dtype={"Copy_Number_Alteration":int})
+    cna = pd.read_csv(out, sep="\t", dtype={**ID_DTYPES, "Copy_Number_Alteration": int})
     # TODO aggiungere filtering in base a voce inserita nel conf.ini
     #cna = cna[cna["ONCOGENIC"].isin(["Oncogenic", "Likely Oncogenic"])]
 
@@ -318,7 +319,7 @@ def cnv_type_from_folder(input_path: str,
 
         logger.info("Starting CNA evaluation (this step could take a while)...")
         df_table = pd.read_csv(
-            Path(output_folder) / "data_cna_hg19.seg.fc.txt", sep="\t", header=0)
+            Path(output_folder) / "data_cna_hg19.seg.fc.txt", sep="\t", header=0, dtype=ID_DTYPES)
 
         df_table=df_table.rename(columns={
             "discrete":"Copy_Number_Alteration",
@@ -333,9 +334,9 @@ def cnv_type_from_folder(input_path: str,
         if cnv_kit:
             if not Path(input_path).is_file():
                 input_file = pd.read_csv(
-                    Path(input_path) / "sample.tsv", sep="\t")
+                    Path(input_path) / "sample.tsv", sep="\t", dtype=ID_DTYPES)
             else:
-                input_file = pd.read_csv(input_path, sep="\t")
+                input_file = pd.read_csv(input_path, sep="\t", dtype=ID_DTYPES)
 
             if "TC" not in input_file.columns:
                 input_file["TC"] = np.nan
@@ -375,7 +376,7 @@ def cnv_type_from_folder(input_path: str,
                 out_can_ann=Path(output_folder) / "CNV_ann"
                 out_can_ann.mkdir(exist_ok=True)
 
-                temppath_df=pd.read_csv(temppath, sep="\t")
+                temppath_df=pd.read_csv(temppath, sep="\t", dtype=ID_DTYPES)
                 
                 df_all=pd.DataFrame()
                 for sample_df in temppath_df["Tumor_Sample_Barcode"].unique():
@@ -403,7 +404,7 @@ def cnv_type_from_folder(input_path: str,
 
                 all_ann_files = list(out_can_ann.glob("*annotated_*.txt"))
                 merged_df = pd.concat(
-                    [pd.read_csv(f, sep="\t") for f in all_ann_files],
+                    [pd.read_csv(f, sep="\t", dtype=ID_DTYPES) for f in all_ann_files],
                     ignore_index=True
                 )
                 out = Path(output_folder) / "CNV_annotated_merged.txt"
@@ -411,13 +412,13 @@ def cnv_type_from_folder(input_path: str,
 
                 name = "annotated_oncokb_CNA_ndiscrete.txt"
                 cna = pd.read_csv(out, sep="\t",
-                                  dtype={"Copy_Number_Alteration":int})
+                                  dtype={**ID_DTYPES, "Copy_Number_Alteration": int})
                 cna = cna[cna["ONCOGENIC"].isin(ONCOKB_FILTER)]
             else:
                 out = temppath
                 name = "CNA_ndiscrete.txt"
                 cna = pd.read_csv(out, sep="\t",
-                                  dtype={"Copy_Number_Alteration":int})
+                                  dtype={**ID_DTYPES, "Copy_Number_Alteration": int})
 
             logger.info("Analyzing cna sample(s)")
 
@@ -795,7 +796,7 @@ def check_multiple_file(input_file: str, multiple: bool) -> None:
     """
     conf_snv = config.get("Multiple", "SNV")
     conf_cnv = config.get("Multiple", "CNV")
-    file_paths = pd.read_csv(input_file, sep="\t", header=0)
+    file_paths = pd.read_csv(input_file, sep="\t", header=0, dtype=ID_DTYPES)
     snv_file_path = file_paths["snv_path"].isna().all()
     cnv_file_path = file_paths["cnv_path"].isna().all()
 
@@ -1487,7 +1488,7 @@ def fill_fusion_from_temp(
         fusion_table.write(header)
 
         for fusion_file in fusion_files:
-            ff = pd.read_csv(fusion_input, sep="\t")
+            ff = pd.read_csv(fusion_input, sep="\t", dtype=ID_DTYPES)
 
             required_columns = {
                 "Sample_Id",
@@ -1940,7 +1941,11 @@ def update_data_clinical_with_exon_info(
             with open(data_clin_path, "r") as f:
                 header_lines = [next(f) for _ in range(4)]
 
-            data_clin_df = pd.read_csv(data_clin_path, sep="\t", header=4)
+            # Every cell as written (text): this rewrites the whole file, and
+            # type inference would change values it only passes through
+            # (e.g. 00012345 -> 12345 in PATIENT_ID or ALIAS).
+            data_clin_df = pd.read_csv(data_clin_path, sep="\t", header=4,
+                                       dtype=str, keep_default_na=False)
             merged_data_clin = pd.merge(data_clin_df, all_exon_dfs, on="SAMPLE_ID", how="left")
 
             new_columns = ["Exonic_BRCA1", "Exonic_BRCA2", "BRCA1_details", "BRCA2_details"]
@@ -2292,17 +2297,17 @@ def walk_folder(
                     logger.warning("data.sv is empty. File removed.")
 
         if oncokb and fusion_table_file.exists():
-            data_sv = pd.read_csv(fusion_table_file, sep="\t")
-            input_file = pd.read_csv(clin_sample_path, sep="\t")
+            data_sv = pd.read_csv(fusion_table_file, sep="\t", dtype=ID_DTYPES)
+            input_file = pd.read_csv(clin_sample_path, sep="\t", dtype=ID_DTYPES)
             fusion_table_file_out = annotate_fusion(
                 cancer, fusion_table_file, data_sv, input_file)
 
             if "o" in filters:
-                fus_file = pd.read_csv(fusion_table_file_out, sep="\t")
+                fus_file = pd.read_csv(fusion_table_file_out, sep="\t", dtype=ID_DTYPES)
                 fus_file = filter_oncokb(fus_file)
                 fus_file.to_csv(fusion_table_file_out, index=False, sep="\t")
 
-            data_sv_tmp = pd.read_csv(fusion_table_file_out, sep="\t")
+            data_sv_tmp = pd.read_csv(fusion_table_file_out, sep="\t", dtype=ID_DTYPES)
             with contextlib.suppress(KeyError):
                 data_sv_tmp = data_sv_tmp.drop(["SAMPLE_ID", "ONCOTREE_CODE"], axis=1)
 
