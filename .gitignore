@@ -1,0 +1,17 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Default run log folder (set VARAN_LOG_DIR to keep logs elsewhere)
+/Logs/
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
