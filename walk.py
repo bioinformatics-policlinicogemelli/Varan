@@ -361,6 +361,15 @@ def cnv_type_from_folder(input_path: str,
             temppath = Path(output_folder) / "temp_cna_toannotate.txt"
             annotate.to_csv(temppath, index=False, sep="\t")
 
+            # No sample has an amplification or deletion call: nothing to
+            # annotate or to classify. Without this, -k crashed on
+            # pd.concat([]) (no annotated file); without -k the run already
+            # stopped here, on the "TC column is empty" check below.
+            if df_table_filt.empty:
+                logger.info("No CNV called as amplification or deletion in any "
+                            "sample: data_cna.txt is not written.")
+                return sid_path
+
             if oncokb:
 
                 out_can_ann=Path(output_folder) / "CNV_ann"
