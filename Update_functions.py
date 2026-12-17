@@ -40,6 +40,7 @@ import pandas as pd
 from loguru import logger
 
 import sv_columns
+from sample_ids import ID_DTYPES
 from versioning import (
     create_newest_version_folder,
     get_version_list,
@@ -174,8 +175,8 @@ def update_cna_hg19(oldfile_path: str, newfile_path: str, output_folder: str) ->
         None
 
     """
-    old = pd.read_csv(oldfile_path, sep="\t")
-    new = pd.read_csv(newfile_path, sep="\t")
+    old = pd.read_csv(oldfile_path, sep="\t", dtype=ID_DTYPES)
+    new = pd.read_csv(newfile_path, sep="\t", dtype=ID_DTYPES)
 
     updated = pd.concat([old, new])
     updated = updated.drop_duplicates(
@@ -203,8 +204,8 @@ def update_cna_hg19_fc(oldfile_path: str,
         None
 
     """
-    old = pd.read_csv(oldfile_path, sep="\t")
-    new = pd.read_csv(newfile_path, sep="\t")
+    old = pd.read_csv(oldfile_path, sep="\t", dtype=ID_DTYPES)
+    new = pd.read_csv(newfile_path, sep="\t", dtype=ID_DTYPES)
 
     updated = pd.concat([old, new])
     updated = updated.drop_duplicates(
@@ -232,8 +233,8 @@ def update_cna(oldfile_path: str,
         None
 
     """
-    old = pd.read_csv(oldfile_path, sep="\t", index_col=0)
-    new = pd.read_csv(newfile_path, sep="\t", index_col=0)
+    old = pd.read_csv(oldfile_path, sep="\t", index_col=0, dtype=ID_DTYPES)
+    new = pd.read_csv(newfile_path, sep="\t", index_col=0, dtype=ID_DTYPES)
 
     sample_old = old.columns
     sample_new = new.columns

@@ -39,13 +39,14 @@ import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.patches import Rectangle
+from sample_ids import ID_DTYPES
 
 
 def load_clinical_data(outputfolderpath: Path, folder: str) -> tuple:
     """Load clinical data and return counts for unique samples and patients."""
     clin_sam_path = outputfolderpath / folder / "data_clinical_sample.txt"
     if clin_sam_path.exists():
-        clin_sam_df = pd.read_csv(clin_sam_path, sep="\t", header=4)
+        clin_sam_df = pd.read_csv(clin_sam_path, sep="\t", header=4, dtype=ID_DTYPES)
         unique_sam = len(set(clin_sam_df.iloc[:, 0]))
         unique_pat = len(set(clin_sam_df.iloc[:, 1]))
     else:
@@ -59,19 +60,19 @@ def load_genomic_data(outputfolderpath: Path, folder: str) -> tuple:
     # Load SNV data
     data_snv_path = outputfolderpath / folder / "data_mutations_extended.txt"
     if data_snv_path.exists():
-        data_snv_df = pd.read_csv(data_snv_path, sep="\t", header=0, low_memory=False)
+        data_snv_df = pd.read_csv(data_snv_path, sep="\t", header=0, low_memory=False, dtype=ID_DTYPES)
         snv_number = len(data_snv_df)
 
     # Load CNV data
     data_cnv_path = outputfolderpath / folder / "data_cna.txt"
     if data_cnv_path.exists():
-        data_cnv_df = pd.read_csv(data_cnv_path, sep="\t", header=0, index_col=0)
+        data_cnv_df = pd.read_csv(data_cnv_path, sep="\t", header=0, index_col=0, dtype=ID_DTYPES)
         cnv_number = (data_cnv_df != 0).sum().sum()
 
     # Load SV data
     data_sv_path = outputfolderpath / folder / "data_sv.txt"
     if data_sv_path.exists():
-        data_sv_df = pd.read_csv(data_sv_path, sep="\t", header=0)
+        data_sv_df = pd.read_csv(data_sv_path, sep="\t", header=0, dtype=ID_DTYPES)
         sv_number = len(data_sv_df)
 
     return snv_number, cnv_number, sv_number

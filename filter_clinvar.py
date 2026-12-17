@@ -38,6 +38,7 @@ from loguru import logger
 
 import clinvar_column
 import concatenate
+from sample_ids import ID_DTYPES
 
 config = ConfigParser()
 config_file = config.read(conf_path())
@@ -308,7 +309,7 @@ def filter_main(input_path: str,folder: str,
     if oncokb:
         maf_oncokb_path.mkdir(parents=True, exist_ok=True)
         extension = "_OncoAnnotated.maf"
-        input_file = pd.read_csv(input_path, sep="\t")
+        input_file = pd.read_csv(input_path, sep="\t", dtype=ID_DTYPES)
 
         for f in file_list:
             if extension in f:

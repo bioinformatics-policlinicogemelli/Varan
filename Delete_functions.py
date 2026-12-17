@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from loguru import logger
+from sample_ids import ID_DTYPES
 
 
 def delete_clinical_samples(
@@ -45,7 +46,7 @@ def delete_clinical_samples(
         None
 
     """
-    file = pd.read_csv(file_path, sep="\t")
+    file = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
     idx_sample = np.argwhere(file.to_numpy() == "SAMPLE_ID")[0][1]
     filtered = file[~file.iloc[:, idx_sample].astype(str).isin(sample_ids)]
     output_path = Path(output_folder) / "data_clinical_sample.txt"
@@ -72,8 +73,8 @@ def delete_clinical_patient(
 
     """
     oldpath = Path(oldpath)
-    file = pd.read_csv(oldpath / "data_clinical_patient.txt", sep="\t")
-    sample = pd.read_csv(oldpath / "data_clinical_sample.txt", sep="\t")
+    file = pd.read_csv(oldpath / "data_clinical_patient.txt", sep="\t", dtype=ID_DTYPES)
+    sample = pd.read_csv(oldpath / "data_clinical_sample.txt", sep="\t", dtype=ID_DTYPES)
 
     idx_sample = np.argwhere(sample.to_numpy() == "SAMPLE_ID")[0][1]
     idx_patient = np.argwhere(sample.to_numpy() == "PATIENT_ID")[0][1]
@@ -120,7 +121,7 @@ def delete_cna_hg19(file_path: str, sample_ids: list[str], output_folder: str) -
         None
 
     """
-    file = pd.read_csv(file_path, sep="\t")
+    file = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
     filtered = file[~file["ID"].astype(str).isin(sample_ids)]
     output_path = Path(output_folder) / "data_cna_hg19.seg"
     filtered.to_csv(output_path, index=False, sep="\t")
@@ -141,7 +142,7 @@ def delete_cna_hg19_fc(
         None
 
     """
-    file = pd.read_csv(file_path, sep="\t")
+    file = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
     filtered = file[~file["ID"].astype(str).isin(sample_ids)]
 
     output_path = Path(output_folder) / "data_cna_hg19.seg.fc.txt"
@@ -160,7 +161,7 @@ def delete_cna(file_path: str, sample_ids: list[str], output_folder: str) -> Non
         None
 
     """
-    file = pd.read_csv(file_path, sep="\t", index_col=0)
+    file = pd.read_csv(file_path, sep="\t", index_col=0, dtype=ID_DTYPES)
     filtered = file.drop(columns=sample_ids, axis=1, errors="ignore")
     filtered = filtered.loc[(filtered != 0).any(axis=1)]
     output_path = Path(output_folder) / "data_cna.txt"
@@ -349,7 +350,7 @@ def check_sample_list(remove_path: str, oldpath: str) -> None:
         all_samples_to_remove = {sample.strip() for sample in sample_list}
 
         sample_path = Path(oldpath) / "data_clinical_sample.txt"
-        sample = pd.read_csv(sample_path, sep="\t", skiprows=4)
+        sample = pd.read_csv(sample_path, sep="\t", skiprows=4, dtype=ID_DTYPES)
         old_samples = set(sample["SAMPLE_ID"])
 
         if not any(sample in old_samples for sample in all_samples_to_remove):
