@@ -1,0 +1,45 @@
+# gitleaks configuration for Varan.
+#
+# The default gitleaks rules cover well-known secret formats (GitHub, AWS,
+# private keys, ...). OncoKB API tokens are plain UUIDs, which neither the
+# default rules nor GitHub secret scanning recognise, so they get their own
+# rules below. Varan reads the token only from the ONCOKB_API_TOKEN
+# environment variable (see oncokb_token.py): no token belongs in this
+# repository, in any file.
+#
+# Run locally from the repository root:
+#   gitleaks dir . --config .gitleaks.toml            (working tree)
+#   gitleaks git . --config .gitleaks.toml \
+#       --log-opts="origin/master..HEAD"               (your new commits)
+
+title = "Varan gitleaks configuration"
+
+[extend]
+useDefault = true
+
+# A UUID after the word "oncokb" on the same line, e.g.
+#   ONCOKB=<uuid>   oncokb_token: "<uuid>"   ONCOKB_API_TOKEN=<uuid>
+[[rules]]
+id = "oncokb-api-token"
+description = "OncoKB API token on a line that mentions OncoKB"
+regex = '''(?i)oncokb[^\r\n]{0,100}?\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+secretGroup = 1
+keywords = ["oncokb"]
+
+# A UUID before the word "oncokb" on the same line, e.g. a commented-out
+# token with a note:   # <uuid> oncokb token
+[[rules]]
+id = "oncokb-api-token-before-keyword"
+description = "OncoKB API token followed by a mention of OncoKB"
+regex = '''(?i)\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b[^\r\n]{0,100}?oncokb'''
+secretGroup = 1
+keywords = ["oncokb"]
+
+# A UUID passed to the OncoKB annotator scripts with -b, e.g.
+#   python MafAnnotator.py -i in.maf -o out.maf -b <uuid>
+[[rules]]
+id = "oncokb-annotator-token-flag"
+description = "OncoKB API token passed to an annotator with -b"
+regex = '''(?i)annotator[^\r\n]{0,300}?\s-b\s+["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+secretGroup = 1
+keywords = ["annotator"]
