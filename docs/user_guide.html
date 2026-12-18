@@ -304,6 +304,7 @@ ZIP_SNV_FILTERED = &lt; boolean &gt;</pre>
             <pre>export ONCOKB_API_TOKEN=&lt; token &gt;</pre>
             <p>Varan never writes the token to its logs or reports, and does not pass it on the command line of the annotator, so other users of the same machine cannot see it. To keep the token out of your scripts, you can store it in a file readable only by you and load it from there:</p>
             <pre>export ONCOKB_API_TOKEN=$(cat ~/.config/varan/oncokb_token)</pre>
+            <p>Never write the token in conf.ini or in any file of the repository: a secret scan (<a href="https://github.com/gitleaks/gitleaks">gitleaks</a>, with the rules in <code>.gitleaks.toml</code>) runs on every pull request and rejects commits that contain an OncoKB token.</p>
             <p>⚠️ You can request the OncoKB API token <a href="https://www.oncokb.org/account/register">here</a></p>
 
             <h6>Project</h6>
