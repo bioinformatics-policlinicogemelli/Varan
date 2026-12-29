@@ -215,6 +215,49 @@ def annotate_cna(path_cna: str, output_folder: str) -> None:
     data_cna.to_csv(outpath, index=True, sep="\t")
 
 
+def has_valid_tc(tc_val: object) -> bool:
+    """Tell whether a TC (tumor cellularity) value can be used as a number."""
+    try:
+        int(tc_val)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+def build_cna_matrix(calls: pd.DataFrame,
+                     samples: set[str],
+                     genes: pd.Series) -> pd.DataFrame:
+    """Build the gene x sample matrix written to data_cna.txt.
+
+    cBioPortal considers a sample profiled for CNA only if it has a column in
+    data_cna.txt. Every analysed sample must therefore have one, also when it
+    has no call: 0 means "analysed, no alteration", while a missing column
+    means "not analysed" and takes the sample out of the CNA frequencies.
+
+    Args:
+        calls (pd.DataFrame): One row per call, with Hugo_Symbol,
+            Tumor_Sample_Barcode and Copy_Number_Alteration.
+        samples (set[str]): Analysed samples; each one gets a column.
+        genes (pd.Series): Analysed genes, used as rows only when there is no
+            call at all, since a matrix without rows would hold no sample.
+
+    Returns:
+        pd.DataFrame: Matrix with genes as rows and samples as columns.
+
+    """
+    columns = pd.Index(sorted(samples), name="Tumor_Sample_Barcode")
+    if calls.empty:
+        rows = pd.Index(sorted(genes.dropna().unique()), name="Hugo_Symbol")
+        return pd.DataFrame(0, index=rows, columns=columns)
+
+    matrix = calls.pivot_table(
+        index="Hugo_Symbol",
+        columns="Tumor_Sample_Barcode",
+        values="Copy_Number_Alteration",
+        fill_value=0)
+    return matrix.reindex(columns=columns, fill_value=0)
+
+
 def cnv_type_from_folder(input_path: str,
                          cnv_vcf_files: list,
                          output_folder: str,
@@ -244,6 +287,9 @@ def cnv_type_from_folder(input_path: str,
     """
     counter = 0
     sid_path = {}
+    # Samples whose CNV file was read to the end. sid_path cannot tell: a
+    # sample is added to it before its file is read.
+    read_samples = set()
 
     # vcf_to_table()/vcf_to_table_fc() append to these two files whenever
     # they already exist on disk (that's how they accumulate rows across
@@ -283,6 +329,8 @@ def cnv_type_from_folder(input_path: str,
                     sid_path[sample_id], Path(
                         output_folder) / "data_cna_hg19.seg.fc.txt",
                     sample_id, "w")
+                # Same shortening vcf_to_table_fc() applies to the ID column
+                read_samples.add(sample_id.split(".")[0])
 
         except Exception as err:
             # The bare "Error while reading X" below used to be the ONLY
@@ -325,6 +373,21 @@ def cnv_type_from_folder(input_path: str,
             "discrete":"Copy_Number_Alteration",
             "ID":"Tumor_Sample_Barcode",
             "gene":"Hugo_Symbol"})
+
+        # A file that failed halfway may have left some rows in the table:
+        # its sample was not analysed, so it must not reach data_cna.txt.
+        df_table = df_table[df_table["Tumor_Sample_Barcode"].isin(read_samples)]
+        analysed_samples = set(df_table["Tumor_Sample_Barcode"])
+        no_records = sorted(read_samples - analysed_samples)
+        if no_records:
+            logger.warning(
+                "No usable record in the CNV file of these samples, left out "
+                f"of data_cna.txt as not analysed: {no_records}")
+        if not analysed_samples:
+            logger.warning("No sample with usable CNV data: data_cna.txt is "
+                           "not written.")
+            return sid_path
+
         df_table_filt = df_table[
             df_table["Copy_Number_Alteration"].isin([-2,2])]
 
@@ -352,6 +415,24 @@ def cnv_type_from_folder(input_path: str,
 
             input_file["Tumor_Sample_Barcode"] = input_file["SAMPLE_ID"]
 
+            # The thresholds of this algorithm depend on TC: without it a
+            # sample cannot be classified, which is not the same as having no
+            # alteration, so it gets no column instead of a column of 0.
+            with_tc = set(input_file.loc[
+                input_file["TC"].map(has_valid_tc), "Tumor_Sample_Barcode"])
+            without_tc = sorted(analysed_samples - with_tc)
+            analysed_samples &= with_tc
+            if not analysed_samples:
+                logger.warning("TC column is empty or contains only NaNs! "
+                               "This column is required when CNVKIT_algorithm = True!")
+                return sid_path
+            if without_tc:
+                logger.warning(
+                    "Missing or invalid TC, samples left out of data_cna.txt "
+                    f"as not evaluable: {without_tc}")
+            df_table_filt = df_table_filt[
+                df_table_filt["Tumor_Sample_Barcode"].isin(analysed_samples)]
+
             annotate = df_table_filt[[
                 "Tumor_Sample_Barcode", "Hugo_Symbol",
                 "seg.mean", "Copy_Number_Alteration"]].merge(
@@ -363,12 +444,14 @@ def cnv_type_from_folder(input_path: str,
             annotate.to_csv(temppath, index=False, sep="\t")
 
             # No sample has an amplification or deletion call: nothing to
-            # annotate or to classify. Without this, -k crashed on
-            # pd.concat([]) (no annotated file); without -k the run already
-            # stopped here, on the "TC column is empty" check below.
+            # annotate or to classify (-k would crash on pd.concat([])).
             if df_table_filt.empty:
                 logger.info("No CNV called as amplification or deletion in any "
-                            "sample: data_cna.txt is not written.")
+                            "sample: data_cna.txt is written with 0 only.")
+                build_cna_matrix(
+                    df_table_filt, analysed_samples, df_table["Hugo_Symbol"],
+                    ).to_csv(Path(output_folder) / "data_cna.txt",
+                             index=True, sep="\t")
                 return sid_path
 
             if oncokb:
@@ -424,23 +507,9 @@ def cnv_type_from_folder(input_path: str,
 
             cna["Copy_Number_Alteration"] = 0
 
-            if cna["TC"].isna().all():
-                logger.warning("TC column is empty or contains only NaNs! "
-                               "This column is required when CNVKIT_algorithm = True!")
-                return sid_path
-
             for sample_id, sample_df in cna.groupby("Tumor_Sample_Barcode"):
-                tc_val = sample_df["TC"].iloc[0]
-                
-                if pd.isna(tc_val):
-                    logger.warning(f"Skipping sample {sample_id} due to NaN TC value.")
-                    continue
-                
-                try:
-                    tc = int(tc_val)
-                except (ValueError, TypeError):
-                    logger.warning(f"Skipping sample {sample_id} due to invalid TC value: {tc_val}")
-                    continue
+                # Samples without a valid TC were already left out above
+                tc = int(sample_df["TC"].iloc[0])
 
                 purity = tc / 100
                 copy_nums = np.arange(6)
@@ -460,10 +529,8 @@ def cnv_type_from_folder(input_path: str,
             cna["Tumor_Sample_Barcode"] = cna[
                 "Tumor_Sample_Barcode"].str.replace(
                     ".cnv.bam", "", regex=False)
-            data_cna = cna.pivot_table(
-                index="Hugo_Symbol",
-                columns="Tumor_Sample_Barcode",
-                values="Copy_Number_Alteration", fill_value=0)
+            data_cna = build_cna_matrix(
+                cna, analysed_samples, df_table["Hugo_Symbol"])
             data_cna.to_csv(Path(output_folder) / "data_cna.txt",
                             index=True, sep="\t")
 
@@ -473,14 +540,11 @@ def cnv_type_from_folder(input_path: str,
                 "Tumor_Sample_Barcode"].str.replace(
                     ".cnv.bam", "", regex=True)
 
-            data_cna = df_table_filt.pivot_table(
-                index="Hugo_Symbol",
-                columns="Tumor_Sample_Barcode",
-                values="Copy_Number_Alteration",
-                fill_value=0).astype(int)
-            if not data_cna.empty:
-                data_cna.to_csv(Path(output_folder) / "data_cna.txt",
-                                index=True, sep="\t")
+            data_cna = build_cna_matrix(
+                df_table_filt, analysed_samples,
+                df_table["Hugo_Symbol"]).astype(int)
+            data_cna.to_csv(Path(output_folder) / "data_cna.txt",
+                            index=True, sep="\t")
 
     return sid_path
 
