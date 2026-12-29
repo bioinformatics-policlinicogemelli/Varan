@@ -54,7 +54,7 @@ class DataCnaSamplesTest(unittest.TestCase):
         (self.input / "CNV").mkdir(parents=True)
         self.output.mkdir()
 
-    def run_cna(self, vcfs, cnvkit=False, tc=None, oncogenic=None):
+    def run_cna(self, vcfs, cnvkit=False, tc=None, oncogenic=None, filters="o"):
         """Run the CNA step and return data_cna.txt, or None if not written."""
         for sample, text in vcfs.items():
             (self.input / "CNV" / f"{sample}.vcf").write_text(text)
@@ -86,7 +86,7 @@ class DataCnaSamplesTest(unittest.TestCase):
                     [self.input / "CNV" / f"{s}.vcf" for s in vcfs],
                     pd.DataFrame({"SAMPLE_ID": list(vcfs), "cnv_path": ""}),
                     "cnv_path"), str(self.output),
-                oncogenic is not None, "mixed", False, filters="o")
+                oncogenic is not None, "mixed", False, filters=filters)
 
         path = self.output / "data_cna.txt"
         if not path.exists():
@@ -145,19 +145,40 @@ class DataCnaSamplesTest(unittest.TestCase):
             "S3": cnv_vcf("S3")}, cnvkit=True, tc={"S1": 50})
         self.assertEqual(list(cna.columns), ["S1"])
 
-    def test_cnvkit_sample_filtered_by_oncokb_keeps_its_column(self):
-        cna = self.run_cna({
-            "S1": cnv_vcf("S1", {"EGFR": DUP}),
-            "S2": cnv_vcf("S2", {"MYC": DUP})}, cnvkit=True, oncogenic={"S1"})
-        self.assertEqual(list(cna.columns), ["S1", "S2"])
-        self.assertEqual(cna["S2"].tolist(), [0])
+    def test_sample_filtered_by_oncokb_keeps_its_column(self):
+        for cnvkit in (False, True):
+            with self.subTest(cnvkit=cnvkit):
+                cna = self.run_cna({
+                    "S1": cnv_vcf("S1", {"EGFR": DUP}),
+                    "S2": cnv_vcf("S2", {"MYC": DUP})},
+                    cnvkit=cnvkit, oncogenic={"S1"})
+                self.assertEqual(list(cna.columns), ["S1", "S2"])
+                self.assertEqual(list(cna.index), ["EGFR"])
+                self.assertEqual(cna["S2"].tolist(), [0])
 
-    def test_cnvkit_all_calls_filtered_by_oncokb(self):
-        cna = self.run_cna(
-            {"S1": cnv_vcf("S1", {"EGFR": DUP})}, cnvkit=True, oncogenic=set())
-        self.assertIsNotNone(cna)
-        self.assertEqual(list(cna.columns), ["S1"])
-        self.assertTrue((cna == 0).all().all())
+    def test_all_calls_filtered_by_oncokb(self):
+        for cnvkit in (False, True):
+            with self.subTest(cnvkit=cnvkit):
+                cna = self.run_cna(
+                    {"S1": cnv_vcf("S1", {"EGFR": DUP})},
+                    cnvkit=cnvkit, oncogenic=set())
+                self.assertIsNotNone(cna)
+                self.assertEqual(list(cna.columns), ["S1"])
+                self.assertTrue((cna == 0).all().all())
+
+    def test_annotation_alone_does_not_filter(self):
+        vcfs = {"S1": cnv_vcf("S1", {"EGFR": DUP, "MYC": DEL}), "S2": cnv_vcf("S2")}
+        for cnvkit in (False, True):
+            with self.subTest(cnvkit=cnvkit):
+                merged = (self.output / "intermediate"
+                          / "02_CNV_annotated_merged.txt")
+                merged.unlink(missing_ok=True)
+                plain = self.run_cna(vcfs, cnvkit=cnvkit)
+                self.assertFalse(merged.exists())
+                annotated = self.run_cna(
+                    vcfs, cnvkit=cnvkit, oncogenic=set(), filters="p")
+                self.assertTrue(merged.exists())
+                pd.testing.assert_frame_equal(plain, annotated)
 
     def test_dragen_files_give_all_the_analysed_genes(self):
         for cnvkit in (False, True):
