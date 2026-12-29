@@ -45,6 +45,7 @@ import sv_columns
 import tsv
 import vcf2tab_cnv
 import vcf_filter
+import vcf_samples
 import vep_tools
 from filter_clinvar import check_bool, filter_oncokb
 from versioning import get_newest_version, get_version_list
@@ -119,23 +120,6 @@ def get_cnv_from_folder(input_foldercnv: str) -> list:
     """
     files = Path(input_foldercnv).iterdir()
     return[file.name for file in files if file.is_file() and file.name.endswith("vcf")]
-
-
-def get_sample_id_from_cnv(cnv_vcf: str) -> str:
-    """Extract sample ID from CNV.
-
-    Args:
-        cnv_vcf (str): VCF filename.
-
-    Returns:
-        str: Corresponding BAM filename.
-
-    """
-    if "_CopyNumberVariants.vcf" in cnv_vcf:
-        sample=cnv_vcf.replace("_CopyNumberVariants.vcf", ".bam")
-    else:
-        sample=cnv_vcf.replace("vcf", "bam")
-    return sample
 
 
 def reshape_cna(my_input: str,
@@ -265,7 +249,7 @@ def build_cna_matrix(calls: pd.DataFrame,
 
 
 def cnv_type_from_folder(input_path: str,
-                         cnv_vcf_files: list,
+                         cnv_samples: dict[str, vcf_samples.VcfSample],
                          output_folder: str,
                          oncokb: bool,
                          cancer: str,
@@ -275,8 +259,8 @@ def cnv_type_from_folder(input_path: str,
     Args:
     input_path : str
         Path to the input directory or the sample TSV file (if CNVKIT_algorithm=True).
-    cnv_vcf_files : list
-        List of CNV VCF file paths or file names (relative to CNV folder).
+    cnv_samples : dict
+        Sample of each CNV VCF file, by file name (see vcf_samples).
     output_folder : str
         Directory to store the output files.
     oncokb : bool
@@ -312,35 +296,28 @@ def cnv_type_from_folder(input_path: str,
         if stale_path.exists():
             stale_path.unlink()
 
-    for case_folder in cnv_vcf_files:
+    for cnv_vcf, match in cnv_samples.items():
         mode = "a" if (Path(output_folder) / "data_cna_hg19.seg").exists() else "w"
         try:
-            cnv_vcf = case_folder
-            sample_id = get_sample_id_from_cnv(case_folder)
-
-            if sample_id in sid_path:
-                with (Path(output_folder) / "sampleID_dup.log").open("a") as dup_path:
-                    dup_path.write(sample_id + "\t" + "cnv_vcf\n")
+            sample_id = match.sample_id
+            if multiple:
+                sid_path[sample_id] = Path(
+                    input_path) / "CNV" / "single_sample_vcf" / cnv_vcf
             else:
-                if multiple:
-                    sid_path[sample_id] = Path(
-                        input_path) / "CNV" / "single_sample_vcf" / cnv_vcf
-                else:
-                    sid_path[sample_id] = Path(input_path) / "CNV" / cnv_vcf
+                sid_path[sample_id] = Path(input_path) / "CNV" / cnv_vcf
 
-                vcf2tab_cnv.vcf_to_table(
-                    sid_path[sample_id], Path(
-                        output_folder) / "data_cna_hg19.seg",
-                    sample_id, "w")
-                vcf2tab_cnv.vcf_to_table_fc(
-                    input_path,
-                    sid_path[sample_id], Path(
-                        output_folder) / "data_cna_hg19.seg.fc.txt",
-                    sample_id, "w")
-                # Same shortening vcf_to_table_fc() applies to the ID column
-                read_samples.add(sample_id.split(".")[0])
-                if vcf2tab_cnv.lists_all_genes(sid_path[sample_id]):
-                    full_panel_samples.add(sample_id.split(".")[0])
+            vcf2tab_cnv.vcf_to_table(
+                sid_path[sample_id], Path(
+                    output_folder) / "data_cna_hg19.seg",
+                sample_id, "w", match.vcf_name)
+            vcf2tab_cnv.vcf_to_table_fc(
+                input_path,
+                sid_path[sample_id], Path(
+                    output_folder) / "data_cna_hg19.seg.fc.txt",
+                sample_id, "w", match.vcf_name)
+            read_samples.add(sample_id)
+            if vcf2tab_cnv.lists_all_genes(sid_path[sample_id]):
+                full_panel_samples.add(sample_id)
 
         except Exception as err:
             # The bare "Error while reading X" below used to be the ONLY
@@ -352,10 +329,10 @@ def cnv_type_from_folder(input_path: str,
             # diagnostic-only - behavior (skip this sample, keep going) is
             # unchanged.
             logger.warning(
-                f"Error while reading {case_folder}: "
+                f"Error while reading {cnv_vcf}: "
                 f"{type(err).__name__}: {err}")
             with (Path(output_folder) / "noParsed_cnv.log").open("a") as log_noparsed:
-                log_noparsed.write("[WARNING] " + case_folder + "\n")
+                log_noparsed.write("[WARNING] " + cnv_vcf + "\n")
 
         counter += 1
 
@@ -601,52 +578,20 @@ def get_snv_from_folder(inputfolder_snv: str) -> list[str]:
             Path(inputfolder_snv).iterdir() if file.suffix == ".vcf"]
 
 
-def get_sample_id_from_snv(snv_vcf: str) -> str:
-    """Extract the sample ID from a VCF filename by converting it to a BAM filename.
-
-    Args:
-        snv_vcf (str): SNV VCF filename.
-
-    Returns:
-        str: Corresponding BAM filename.
-
-    """
-    if "MergedSmallVariants.genome.vcf" in snv_vcf:
-        sample = snv_vcf.replace("_MergedSmallVariants.genome.vcf", ".bam")
-    else:
-        sample = snv_vcf.replace("vcf", "bam")
-    return sample
-
-
-def snv_type_from_folder(input_pat: str, 
-    snv_vcf_files: list, output_folder: str) -> dict:
-    """Map sample IDs to their full SNV paths, handling duplicates.
+def snv_type_from_folder(
+    input_pat: str, snv_samples: dict[str, vcf_samples.VcfSample]) -> dict[str, str]:
+    """Return the path of the SNV file of each sample.
 
     Args:
         input_pat (str): Path to the folder containing SNV files.
-        snv_vcf_files (list): List of SNV VCF filenames.
+        snv_samples (dict): Sample of each SNV file (see vcf_samples).
 
     Returns:
-        dict: Mapping from sample ID (as BAM filename) to full SNV file path.
+        dict[str, str]: Path of the SNV file by SAMPLE_ID.
 
     """
-    c = 0
-    sid_path = {}
-    for case_folder in snv_vcf_files:
-        try:
-            snv_vcf = case_folder
-            sample_id = get_sample_id_from_snv(case_folder)
-            if sample_id in sid_path:
-                with (Path(output_folder) / "sampleID_dup.log").open("a") as dup:
-                    dup.write(sample_id + "\t" + "snv_vcf")
-            else:
-                sid_path[sample_id] = str(Path(input_pat) / snv_vcf)
-        except Exception:
-            with (Path(output_folder) / "noParsed_snv.log").open("a") as log_noparsed:
-                log_noparsed.write("[WARNING]" + case_folder + "\n")
-        c = c + 1
-
-    return sid_path
+    return {match.sample_id: str(Path(input_pat) / file)
+            for file, match in snv_samples.items()}
 
 
 def vcf_filtering(sid_path: dict,
@@ -681,24 +626,21 @@ def vcf_filtering(sid_path: dict,
 
 def vcf2maf_constructor(v: str,
                         temporary: str,
-                        output_folder: str) -> list:
+                        output_folder: str,
+                        sample: vcf_samples.VcfSample) -> list:
     """Construct the vcf2maf command line based on input parameters and config file.
 
     Args:
         v (str): Path to the input VCF file.
         temporary (str): Temporary directory for intermediate files.
         output_folder (str): Base output folder.
+        sample (VcfSample): The sample of the VCF.
 
     Returns:
         list: A list representing the command-line call to vcf2maf.
 
     """
     cache = config.get("Paths", "CACHE")
-    cmd = "vcf-query -l " + v
-    try:
-        tum_id = subprocess.check_output(cmd, shell=True).decode("utf-8").strip()
-    except Exception:
-        tum_id = ""
 
     if VCF2MAF == "" or REF_FASTA == "" or VEP_PATH == "" or VEP_DATA == "":
         logger.critical("[Paths] section in conf.ini is not correctly compiled. "
@@ -746,7 +688,10 @@ def vcf2maf_constructor(v: str,
     cl.append("--vep-data")
     cl.append(VEP_DATA)
     cl.append("--tumor-id")
-    cl.append(tum_id)
+    cl.append(sample.sample_id)
+    if sample.vcf_name != sample.sample_id:
+        cl.append("--vcf-tumor-id")
+        cl.append(sample.vcf_name)
     cl.append("--cache-version")
     cl.append(cache)
     return cl
@@ -2210,7 +2155,9 @@ def walk_folder(
         msg = "Error in reading the input file! Please check again."
         raise OSError(msg) from err
 
-    if resume:
+    resume_snv = resume and vcf_type not in ["cnv", "fus", "tab"]
+    maf_samples = set()
+    if resume_snv:
         if maf_path.exists():
             try:
                 maf_samples = {
@@ -2237,20 +2184,6 @@ def walk_folder(
                 "and run Varan again.")
                 raise Exception(msg) from err
 
-        clin_samples = set(clin_file["SAMPLE_ID"])
-        clin_in_maf = all(
-            any(clin_sample in maf_sample for maf_sample in maf_samples)
-            for clin_sample in clin_samples)
-        maf_in_clin = all(
-            any(clin_sample in maf_sample for clin_sample in clin_samples)
-            for maf_sample in maf_samples)
-
-        if not (clin_in_maf and maf_in_clin) and len(maf_samples) != 0:
-            logger.critical("It seems you are resuming an existing study with a "
-            "different set of input samples. Please verify the sample consistency!")
-            msg = "Sample mismatch detected."
-            raise FileNotFoundError(msg)
-
         zip_maf = config.get("Zip", "ZIP_MAF")
         zip_maf = check_bool(zip_maf)
         if maf_zip_path.exists() and not zip_maf:
@@ -2267,6 +2200,7 @@ def walk_folder(
         vcf_type = "snv"
         logger.info("CNV path was empty, the analysis will exclude CNV")
 
+    matches = {}
     if input_folder_cnv.exists() and vcf_type not in ["snv", "fus", "tab"]:
         if multiple:
             multivcf = next(
@@ -2277,6 +2211,9 @@ def walk_folder(
                 input_folder_cnv = Path(input_folder_cnv) / "single_sample_vcf"
         logger.info("Checking CNV files...")
         case_folder_arr_cnv = get_cnv_from_folder(input_folder_cnv)
+        matches["CNV"] = vcf_samples.match_vcfs(
+            [Path(input_folder_cnv) / file for file in case_folder_arr_cnv],
+            clin_file, "cnv_path", folder=not isinputfile, multiple=multiple)
         logger.info("Everything ok!")
 
     input_folder_snv = Path(input_folder_snv)
@@ -2289,8 +2226,22 @@ def walk_folder(
 
         logger.info("Checking SNV files...")
 
-    case_folder_arr = get_snv_from_folder(input_folder_snv)
-    logger.info("Everything ok!")
+        case_folder_arr = get_snv_from_folder(input_folder_snv)
+        matches["SNV"] = vcf_samples.match_vcfs(
+            case_folder_arr, clin_file, "snv_path",
+            folder=not isinputfile, multiple=multiple)
+        logger.info("Everything ok!")
+
+    vcf_samples.save_matches(output_folder, matches)
+
+    if resume_snv and maf_samples:
+        snv_ids = vcf_samples.read_snv_samples(output_folder)
+        if {vcf_samples.sample_of_maf(maf, snv_ids)
+                for maf in maf_samples} != set(snv_ids.values()):
+            logger.critical("It seems you are resuming an existing study with a "
+            "different set of input samples. Please verify the sample consistency!")
+            msg = "Sample mismatch detected."
+            raise FileNotFoundError(msg)
 
     ###############################
     ###       SNV AND CNV       ###
@@ -2301,7 +2252,7 @@ def walk_folder(
 
     if input_folder_cnv.exists() and vcf_type not in ["snv", "fus", "tab"]:
         logger.info("Managing CNV files...")
-        sID_path_cnv = cnv_type_from_folder(input_folder, case_folder_arr_cnv, output_folder, oncokb, cancer, multiple)
+        sID_path_cnv = cnv_type_from_folder(input_folder, matches["CNV"], output_folder, oncokb, cancer, multiple)
 
     combined_output_folder = Path(input_folder) / "CombinedOutput"
     if (combined_output_folder.exists()
@@ -2315,7 +2266,8 @@ def walk_folder(
     temporary = None
     if input_folder_snv.exists() and vcf_type not in ["cnv", "fus", "tab"]:
         logger.info("Managing SNV files...")
-        s_id_path_snv = snv_type_from_folder(input_folder_snv, case_folder_arr, output_folder)
+        s_id_path_snv = snv_type_from_folder(input_folder_snv, matches["SNV"])
+        snv_samples = {m.sample_id: m for m in matches["SNV"].values()}
 
         logger.info("Checking maf folder...")
         maf_path = Path(output_folder) / "maf"
@@ -2330,7 +2282,8 @@ def walk_folder(
 
             temporary = create_random_name_folder(output_folder)
             for k, v in s_id_path_snv.items():
-                cl = vcf2maf_constructor(v, temporary, output_folder)
+                cl = vcf2maf_constructor(
+                    v, temporary, output_folder, snv_samples[k])
                 run_vcf2maf(cl, k)
                 clnsig = clinvar_column.clnsig_column(CLINV)
                 if clnsig:

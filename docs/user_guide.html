@@ -136,7 +136,8 @@ input_folder/
                 <li><span class="highlight">FUSIONS</span> folder contains the template fusion.tsv, which can be filled with fusion data if the Combined Variant Output files are unavailable.</li>
                 <li><span class="highlight">sample.tsv</span> file is a template for clinical data of the samples.</li>
                 <li><span class="highlight">patient.tsv</span> file is a template for clinical data of the patients.</li>
-            </ul>            
+            </ul>
+            <p>⚠️ File names are not used to find the sample. For each file, snv_path or cnv_path must contain its name; if they are empty (always, with -m) the sample name inside the VCF must be identical to a SAMPLE_ID. Otherwise the run stops and lists the files.</p>            
             
             <h5 id="file">File(s)</h5>
             <p>The user must compile several input files (by filling in specific templates):</p>
@@ -192,8 +193,8 @@ input_folder/
                 <li><span class="highlight">SAMPLE_ID</span>: IDs of all samples of interest.</li>
                 <li><span class="highlight">PATIENT_ID</span>: IDs of all patients of interest.</li>
                 <li><span class="highlight">ONCOTREE_CODE</span>: code to associate for the oncoKB annotation.</li>
-                <li><span class="highlight">snv_path</span>: path to SNV file for every sample.</li>
-                <li><span class="highlight">cnv_path</span>: path to CNV file for every sample.</li>
+                <li><span class="highlight">snv_path</span>: path to SNV file for every sample. The file belongs to the sample of the row, whatever its name is. If the sample name inside the VCF is not the SAMPLE_ID, a warning is written in the log and in the report.</li>
+                <li><span class="highlight">cnv_path</span>: path to CNV file for every sample. Same rules as snv_path.</li>
                 <li><span class="highlight">cnv_path</span>: path to Combined Variant Output file for every sample.</li>
                 <li><span class="highlight">MSI</span>: MSI value for every sample.</li>
                 <li><span class="highlight">TMB</span>: TMB value for every sample.</li>

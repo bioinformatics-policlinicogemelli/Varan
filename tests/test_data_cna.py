@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import Delete_functions  # noqa: E402
 import ExtractSamples_functions  # noqa: E402
+import vcf_samples  # noqa: E402
 import walk  # noqa: E402
 
 GENES = ("EGFR", "ERBB2", "MYC")
@@ -79,7 +80,10 @@ class DataCnaSamplesTest(unittest.TestCase):
                 mock.patch.object(walk.subprocess, "run",
                                   side_effect=fake_annotator):
             walk.cnv_type_from_folder(
-                self.input, [f"{s}.vcf" for s in vcfs], str(self.output),
+                self.input, vcf_samples.match_vcfs(
+                    [self.input / "CNV" / f"{s}.vcf" for s in vcfs],
+                    pd.DataFrame({"SAMPLE_ID": list(vcfs), "cnv_path": ""}),
+                    "cnv_path"), str(self.output),
                 oncogenic is not None, "mixed", False)
 
         path = self.output / "data_cna.txt"
