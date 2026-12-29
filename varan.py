@@ -547,7 +547,6 @@ def error(self, message: str) -> NoReturn:
 if __name__ == "__main__":
 
     logger.remove()
-    logfile="Varan_{time:YYYY-MM-DD_HH-mm-ss.SS}.log"
     logger.level("INFO", color="<green>")
 
     logger.add(
@@ -662,8 +661,10 @@ if __name__ == "__main__":
 
     # CONFIG BLOCK
     parser.add_argument(
-        "-C", "--config", required=False, default="conf.ini",
-        help="Path to the conf.ini file to use for this run (default: ./conf.ini)")
+        "-C", "--config", required=False, default=None,
+        help="Path to the conf.ini file to use for this run "
+        "(default: the VARAN_CONF environment variable if set, else the "
+        "conf.ini in the Varan folder)")
 
     try:
         args = parser.parse_args()

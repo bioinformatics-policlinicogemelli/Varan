@@ -1,0 +1,60 @@
+cff-version: 1.2.0
+message: "If you use Varan in your research, please cite the paper below (preferred-citation)."
+title: "Varan: a tool for managing mutational data and creating cancer studies in cBioPortal"
+type: software
+authors:
+  - family-names: Parrillo
+    given-names: Chiara
+  - family-names: Kulesko
+    given-names: Michele
+  - family-names: Persiani
+    given-names: Federica
+  - family-names: De Marco
+    given-names: Lorenzo
+  - family-names: Petescia
+    given-names: Paolo
+  - family-names: Mastrantoni
+    given-names: Luca
+  - family-names: Nero
+    given-names: Camilla
+  - family-names: Minucci
+    given-names: Angelo
+  - family-names: Giacò
+    given-names: Luciano
+license: Apache-2.0
+repository-code: "https://github.com/bioinformatics-policlinicogemelli/Varan"
+url: "https://bioinformatics-policlinicogemelli.github.io/Varan/"
+doi: 10.5281/zenodo.12806060
+keywords:
+  - cBioPortal
+  - cancer genomics
+  - variant annotation
+  - bioinformatics
+preferred-citation:
+  type: article
+  title: "Varan: a tool for managing mutational data and creating cancer studies in cBioPortal"
+  authors:
+    - family-names: Parrillo
+      given-names: Chiara
+    - family-names: Kulesko
+      given-names: Michele
+    - family-names: Persiani
+      given-names: Federica
+    - family-names: De Marco
+      given-names: Lorenzo
+    - family-names: Petescia
+      given-names: Paolo
+    - family-names: Mastrantoni
+      given-names: Luca
+    - family-names: Nero
+      given-names: Camilla
+    - family-names: Minucci
+      given-names: Angelo
+    - family-names: Giacò
+      given-names: Luciano
+  journal: "NAR Genomics and Bioinformatics"
+  year: 2025
+  volume: 7
+  issue: 3
+  start: lqaf107
+  doi: 10.1093/nargab/lqaf107

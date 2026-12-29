@@ -37,6 +37,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from file_copy import copy_content
+
 from loguru import logger
 
 from Delete_functions import (
@@ -61,7 +63,7 @@ config = get_config()
 
 
 def delete_main(oldpath: str, removepath: str, output: str,
-                study_id: str, overwrite: bool) -> None:
+                study_id: str, overwrite: bool) -> str:
     """Remove samples from a stdy and generate a cleaned new version.
 
     Args:
@@ -72,7 +74,7 @@ def delete_main(oldpath: str, removepath: str, output: str,
         overwrite (bool): If True, overwrites existing version folder.
 
     Returns:
-        None
+        str: The output study folder that was created.
 
     """
     start_time = datetime.now().astimezone().strftime("%d/%m/%Y, %H:%M:%S")
@@ -138,7 +140,7 @@ def delete_main(oldpath: str, removepath: str, output: str,
 
         for file in Path(oldpath).glob("*meta*"):
             if file.is_file():
-                shutil.copy(file, Path(output))
+                copy_content(file, Path(output))
 
         check_all_data(output)
         remove_meta(output)
@@ -170,3 +172,5 @@ def delete_main(oldpath: str, removepath: str, output: str,
 
     logger.success("The process ended without errors")
     logger.success("Successfully removed sample(s)!")
+
+    return str(output)

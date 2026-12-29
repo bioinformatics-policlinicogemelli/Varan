@@ -42,8 +42,11 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
+
+from file_copy import copy_content
 
 import pandas as pd
 from loguru import logger
@@ -52,6 +55,7 @@ from config_loader import get_config
 from Create_graphs import create_barplots
 from filter_clinvar import check_bool
 from write_report import write_report_main
+from sample_ids import ID_DTYPES
 
 
 def cbio_validation(output_folder: str) -> str:
@@ -344,7 +348,7 @@ def copy_maf(oldpath: str, output: str, copy_maf: bool, zip_maf: bool) -> None:
         return
 
     clin_sample = pd.read_csv(
-        Path(output) / "data_clinical_sample.txt", sep="\t", header=4)
+        Path(output) / "data_clinical_sample.txt", sep="\t", header=4, dtype=ID_DTYPES)
     sample_ids = clin_sample["SAMPLE_ID"]
 
     maf_dir = Path(oldpath) / "maf"
@@ -352,45 +356,52 @@ def copy_maf(oldpath: str, output: str, copy_maf: bool, zip_maf: bool) -> None:
     output_maf_dir = Path(output) / "maf"
     final_zip = Path(output) / "maf.zip"
 
-    extract_maf_zip_if_needed(maf_zip_path, maf_dir)
-
-
-    if not maf_dir.exists():
-        logger.warning(f"Unable to locate the MAF folder in {oldpath}.")
-        logger.warning("MAF files will not be copied.")
-        return
-
     zip_maf = config.get("Zip", "ZIP_MAF")
     zip_maf = check_bool(zip_maf)
 
-    output_maf_dir.mkdir(parents=True, exist_ok=True)
-    if zip_maf and final_zip.exists():
-        with zipfile.ZipFile(final_zip, "r") as zip_existing:
-            zip_existing.extractall(output_maf_dir)
+    # The source study is only read. A zipped MAF folder is extracted into a
+    # temporary folder inside the output, removed afterwards. (It used to be
+    # extracted into <source>/maf and that folder deleted at the end: that
+    # wrote into the source study, failed on a read-only one, raced with
+    # other runs on the same study and could delete a maf/ folder the study
+    # already had.)
+    with tempfile.TemporaryDirectory(prefix=".maf_source_", dir=output) as tmp:
+        if maf_zip_path.exists():
+            source_maf_dir = Path(tmp)
+            extract_maf_zip_if_needed(maf_zip_path, source_maf_dir)
+        else:
+            source_maf_dir = maf_dir
 
-    common_suffix = detect_common_suffix(maf_dir, sample_ids)
-    if common_suffix is None:
-        logger.warning(
-            f"Could not auto-detect a MAF filename suffix from any sample_id in "
-            f"{maf_dir}; falling back to the default '.hard-filtered.FILTERED.vcf.maf'.")
-        common_suffix = ".hard-filtered.FILTERED.vcf.maf"
+        if not source_maf_dir.exists():
+            logger.warning(f"Unable to locate the MAF folder in {oldpath}.")
+            logger.warning("MAF files will not be copied.")
+            return
 
-    copied = 0
-    for sample in sample_ids:
-        file_name = f"{sample}{common_suffix}"
-        old_file = maf_dir / file_name
-        new_file = output_maf_dir / file_name
-        if old_file.exists():
-            shutil.copy2(old_file, new_file)
-            copied += 1
+        output_maf_dir.mkdir(parents=True, exist_ok=True)
+        if zip_maf and final_zip.exists():
+            with zipfile.ZipFile(final_zip, "r") as zip_existing:
+                zip_existing.extractall(output_maf_dir)
 
-    if copied == 0 and len(sample_ids) > 0:
-        logger.warning(
-            f"0 of {len(sample_ids)} expected MAF files were copied from {maf_dir} "
-            f"(suffix used: '{common_suffix}') - maf.zip may end up empty.")
+        common_suffix = detect_common_suffix(source_maf_dir, sample_ids)
+        if common_suffix is None:
+            logger.warning(
+                "Could not auto-detect a MAF filename suffix from any sample_id in "
+                f"{oldpath}; falling back to the default '.hard-filtered.FILTERED.vcf.maf'.")
+            common_suffix = ".hard-filtered.FILTERED.vcf.maf"
 
-    if maf_zip_path.exists() and maf_dir.exists():
-        shutil.rmtree(maf_dir)
+        copied = 0
+        for sample in sample_ids:
+            file_name = f"{sample}{common_suffix}"
+            old_file = source_maf_dir / file_name
+            new_file = output_maf_dir / file_name
+            if old_file.exists():
+                copy_content(old_file, new_file)
+                copied += 1
+
+        if copied == 0 and len(sample_ids) > 0:
+            logger.warning(
+                f"0 of {len(sample_ids)} expected MAF files were copied from {oldpath} "
+                f"(suffix used: '{common_suffix}') - maf.zip may end up empty.")
 
     if zip_maf:
         logger.info(f"Zipping MAF files to {final_zip}...")
@@ -527,7 +538,7 @@ def check_all_data(output_folder: str | Path) -> None:
         file_path = output_folder / filename
         if file_path.exists():
             try:
-                file_df = pd.read_csv(file_path, sep="\t")
+                file_df = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
                 if len(file_df) < 1:
                     file_path.unlink()
             except pd.errors.EmptyDataError as e:

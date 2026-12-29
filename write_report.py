@@ -23,15 +23,18 @@ data review and interpretation.
 from __future__ import annotations
 
 import ast
+import configparser
 import html
 import json
 import os
 import re
-import shutil
 import sys
+from conf_path import code_path
 import traceback
 from datetime import datetime
 from pathlib import Path
+
+from file_copy import copy_content
 import subprocess
 
 import pandas as pd
@@ -41,6 +44,7 @@ import vep_tools
 import versioning
 from config_loader import get_config
 from filter_clinvar import check_bool
+from sample_ids import ID_DTYPES
 from versioning import get_git_version
 
 config = get_config()
@@ -126,7 +130,8 @@ def get_vep_version(vep_executable: str = "vep") -> str | None:
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True
+            text=True,
+            env=vep_tools.vep_environment(vep_executable.parent)
         )
         # Prendi la prima riga non vuota e cerca un numero di versione
         for line in result.stdout.splitlines():
@@ -326,13 +331,12 @@ def write_report_failure(
     img_dir = output_path / "img"
     img_dir.mkdir(parents=True, exist_ok=True)
 
-    logo_src = Path("docs") / "img" / "logo_VARAN.png"
+    logo_src = Path(code_path("docs", "img", "logo_VARAN.png"))
     logo_dst = img_dir / "logo_VARAN.png"
     if not logo_dst.exists() and logo_src.exists():
-        shutil.copy(logo_src, logo_dst)
+        copy_content(logo_src, logo_dst)
 
-    if Path("styles.css").exists():
-        shutil.copy("styles.css", img_dir / "styles.css")
+    copy_content(code_path("styles.css"), img_dir / "styles.css")
 
     now = datetime.now().astimezone()
     date = now.strftime("%d/%m/%Y, %H:%M:%S")
@@ -616,7 +620,7 @@ def write_report_main(
         The function saves the HTML report to `output_folder` as 'report_VARAN.html'.
 
     """
-    shutil.copy("styles.css", Path(output_folder) / "img" / "styles.css")
+    copy_content(code_path("styles.css"), Path(output_folder) / "img" / "styles.css")
     now = datetime.now().astimezone()
     date = now.strftime("%d/%m/%Y, %H:%M:%S")
     start_time_html = (
@@ -654,7 +658,7 @@ def write_report_main(
 
         if actual_version != 1:
             if Path(old_file).exists():
-                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4)
+                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4, dtype=ID_DTYPES)
 
                 old_samples = set(old_clin_sam["SAMPLE_ID"])
                 old_patients = set(old_clin_sam["PATIENT_ID"])
@@ -709,6 +713,10 @@ def write_report_main(
     if isinstance(clinvar_update, str) and clinvar_update:
         html_content += f"""
             <p><strong>ClinVar Last Update:</strong> {clinvar_update}</p>"""
+    elif not config.get("Paths", "CLINV", fallback="").strip():
+        html_content += """
+            <p><strong>ClinVar:</strong> CLINV not set in conf.ini, CLIN_SIG
+            from the ClinVar data bundled in the VEP cache</p>"""
     
     if isinstance(vep_version, str) and vep_version.strip():
         html_content += f"""
@@ -1254,9 +1262,9 @@ new_study: Path, number_for_graph: int, start_time: str = "") -> None:
         img_output_dir = Path(new_study) / "img"
         img_output_dir.mkdir(parents=True, exist_ok=True)
         new_img_path = img_output_dir / "logo_VARAN.png"
-        shutil.copy(old_img_path, new_img_path)
+        copy_content(old_img_path, new_img_path)
 
-    shutil.copy("styles.css", Path(new_study) / "img" / "styles.css")
+    copy_content(code_path("styles.css"), Path(new_study) / "img" / "styles.css")
 
     now = datetime.now().astimezone()
     date = now.strftime("%d/%m/%Y, %H:%M:%S")
@@ -1286,7 +1294,7 @@ new_study: Path, number_for_graph: int, start_time: str = "") -> None:
 
         if actual_version != 1:
             if Path(old_file).exists():
-                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4)
+                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4, dtype=ID_DTYPES)
 
                 old_samples = set(old_clin_sam["SAMPLE_ID"])
                 old_patients = set(old_clin_sam["PATIENT_ID"])
@@ -1316,9 +1324,9 @@ new_study: Path, number_for_graph: int, start_time: str = "") -> None:
     sv_2 = Path(case_list2) / "cases_sv.txt"
 
     clin_sam_old_df = pd.read_csv(Path(original_study) / "data_clinical_sample.txt",\
-    sep="\t")
+    sep="\t", dtype=ID_DTYPES)
     clin_sam_new_df = pd.read_csv(Path(updating_with) / "data_clinical_sample.txt",\
-    sep="\t")
+    sep="\t", dtype=ID_DTYPES)
 
     updated_clin_pat = (
         set(clin_sam_old_df.iloc[4:, 1]) & set(clin_sam_new_df.iloc[4:, 1])
@@ -1765,7 +1773,7 @@ def compare_sample_file_update(
 
     """
     clin_sam_output_df = pd.read_csv(
-        Path(outputfolder) / "data_clinical_sample.txt", sep="\t")
+        Path(outputfolder) / "data_clinical_sample.txt", sep="\t", dtype=ID_DTYPES)
 
     if Path(file1).exists() and Path(file2).exists():
         samples_file1 = extract_sample_list(file1)
@@ -1821,9 +1829,9 @@ def write_report_extract(original_study: str, new_study: str,
         img_output_dir = Path(new_study) / "img"
         img_output_dir.mkdir(parents=True, exist_ok=True)
         new_img_path = img_output_dir / "logo_VARAN.png"
-        shutil.copy(old_img_path, new_img_path)
+        copy_content(old_img_path, new_img_path)
 
-    shutil.copy("styles.css", Path(new_study) / "img" / "styles.css")
+    copy_content(code_path("styles.css"), Path(new_study) / "img" / "styles.css")
 
     now = datetime.now().astimezone()
     date = now.strftime("%d/%m/%Y, %H:%M:%S")
@@ -1853,7 +1861,7 @@ def write_report_extract(original_study: str, new_study: str,
 
         if actual_version != 1:
             if Path(old_file).exists():
-                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4)
+                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4, dtype=ID_DTYPES)
 
                 old_samples = set(old_clin_sam["SAMPLE_ID"])
                 old_patients = set(old_clin_sam["PATIENT_ID"])
@@ -2205,7 +2213,7 @@ def compare_sample_file_extract(
 
     """
     outputfolder = Path(outputfolder)
-    clin_sam_new_df = pd.read_csv(outputfolder / "data_clinical_sample.txt", sep="\t")
+    clin_sam_new_df = pd.read_csv(outputfolder / "data_clinical_sample.txt", sep="\t", dtype=ID_DTYPES)
 
     if Path(file1).exists() and Path(file2).exists():
         samples_file1 = extract_sample_list(file1)
@@ -2260,9 +2268,9 @@ def write_report_remove(
         img_output_dir = Path(new_study) / "img"
         img_output_dir.mkdir(parents=True, exist_ok=True)
         new_img_path = img_output_dir / "logo_VARAN.png"
-        shutil.copy(old_img_path, new_img_path)
+        copy_content(old_img_path, new_img_path)
 
-    shutil.copy("styles.css", Path(new_study) / "img" / "styles.css")
+    copy_content(code_path("styles.css"), Path(new_study) / "img" / "styles.css")
 
     now = datetime.now().astimezone()
     date = now.strftime("%d/%m/%Y, %H:%M:%S")
@@ -2292,7 +2300,7 @@ def write_report_remove(
 
         if actual_version != 1:
             if Path(old_file).exists():
-                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4)
+                old_clin_sam = pd.read_csv(old_file, sep="\t", header=4, dtype=ID_DTYPES)
 
                 old_samples = set(old_clin_sam["SAMPLE_ID"])
                 old_patients = set(old_clin_sam["PATIENT_ID"])
@@ -2645,7 +2653,7 @@ def compare_sample_file_remove(
 
     """
     outputfolder = Path(outputfolder)
-    clin_sam_new_df = pd.read_csv(outputfolder / "data_clinical_sample.txt", sep="\t")
+    clin_sam_new_df = pd.read_csv(outputfolder / "data_clinical_sample.txt", sep="\t", dtype=ID_DTYPES)
 
     if Path(file1).exists() and Path(file2).exists():
         samples_file1 = extract_sample_list(file1)

@@ -113,7 +113,7 @@ def _cmd_stage(stage_name: str, args: argparse.Namespace) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "-C", "--config", default="conf.ini",
+        "-C", "--config", default=None,
         help="Path to the conf.ini file this stage should use. Must come "
         "before the subcommand.")
     sub = parser.add_subparsers(dest="command", required=True)

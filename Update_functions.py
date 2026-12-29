@@ -31,12 +31,16 @@ as appropriate, and writes the result to the specified output folder.
 import re
 import shutil
 from pathlib import Path
+
+from file_copy import copy_content
 from typing import Callable
 
 import numpy as np
 import pandas as pd
 from loguru import logger
 
+import sv_columns
+from sample_ids import ID_DTYPES
 from versioning import (
     create_newest_version_folder,
     get_version_list,
@@ -188,8 +192,8 @@ def update_cna_hg19(oldfile_path: str, newfile_path: str, output_folder: str) ->
         None
 
     """
-    old = pd.read_csv(oldfile_path, sep="\t", dtype={"ID": str})
-    new = pd.read_csv(newfile_path, sep="\t", dtype={"ID": str})
+    old = pd.read_csv(oldfile_path, sep="\t", dtype=ID_DTYPES)
+    new = pd.read_csv(newfile_path, sep="\t", dtype=ID_DTYPES)
 
     updated_samples = set(old["ID"]) & set(new["ID"])
     old = old[~old["ID"].isin(updated_samples)]
@@ -221,8 +225,8 @@ def update_cna_hg19_fc(oldfile_path: str,
         None
 
     """
-    old = pd.read_csv(oldfile_path, sep="\t", dtype={"ID": str})
-    new = pd.read_csv(newfile_path, sep="\t", dtype={"ID": str})
+    old = pd.read_csv(oldfile_path, sep="\t", dtype=ID_DTYPES)
+    new = pd.read_csv(newfile_path, sep="\t", dtype=ID_DTYPES)
 
     updated_samples = set(old["ID"]) & set(new["ID"])
     old = old[~old["ID"].isin(updated_samples)]
@@ -251,8 +255,8 @@ def update_cna(oldfile_path: str,
         None
 
     """
-    old = pd.read_csv(oldfile_path, sep="\t", index_col=0)
-    new = pd.read_csv(newfile_path, sep="\t", index_col=0)
+    old = pd.read_csv(oldfile_path, sep="\t", index_col=0, dtype=ID_DTYPES)
+    new = pd.read_csv(newfile_path, sep="\t", index_col=0, dtype=ID_DTYPES)
 
     sample_old = old.columns
     sample_new = new.columns
@@ -377,35 +381,43 @@ def update_sv(oldfile_path: str,
         None
 
     """
+    # Read as text so sample IDs like "00112624" keep their leading zeros and
+    # values are written back exactly as they were. Columns are never renamed:
+    # a study made before 2.1.4 keeps its Normal_Paired_End_Read_Count and a
+    # newer one brings Tumor_Variant_Count, so the merged table has both, each
+    # row with its own values (see sv_columns).
     df_old = pd.read_csv(oldfile_path, sep="\t", dtype=str)
     df_new = pd.read_csv(newfile_path, sep="\t", dtype=str)
 
+    # A sample present in both: the new analysis replaces its old SV rows.
     updated_samples = set(df_old["Sample_Id"]) & set(df_new["Sample_Id"])
+    if updated_samples:
+        logger.info(f"SV data of {len(updated_samples)} sample(s) replaced "
+                    "with the new analysis")
     df_old = df_old[~df_old["Sample_Id"].isin(updated_samples)]
 
     merged_df = pd.concat(
         [df_old, df_new], axis=0, join="outer", ignore_index=True)
 
-    # Dedup exactly like the fresh-creation path in walk.py: match cBioPortal's own
-    # StructuralVariantValidator.UNIQUENESS_COLUMNS (which includes breakpoint
-    # position/chromosome, not just the gene pair), so we neither merge two
-    # genuinely distinct fusion calls between the same genes, nor leave in place
-    # rows cBioPortal itself would reject as duplicates. Among true duplicates,
-    # keep the one with the highest Normal_Paired_End_Read_Count.
-    if "Normal_Paired_End_Read_Count" in merged_df.columns:
-        merged_df["Normal_Paired_End_Read_Count"] = pd.to_numeric(
-            merged_df["Normal_Paired_End_Read_Count"], errors="coerce")
-        merged_df = merged_df.sort_values(
-            by="Normal_Paired_End_Read_Count", ascending=False)
-        col_subset = [col for col in merged_df.columns
-                      if col != "Normal_Paired_End_Read_Count"]
-        merged_df = merged_df.drop_duplicates(subset=col_subset, keep="first")
-        merged_df["Normal_Paired_End_Read_Count"] = (
-            merged_df["Normal_Paired_End_Read_Count"]
-            .astype(str).str.replace(r"\.0$", "", regex=True)
-            .replace("nan", ""))
+    # Drop only true duplicates - rows identical apart from the read count
+    # (old or new column) - keeping the one with the most reads. Rows that
+    # differ in breakpoint position are distinct events (cBioPortal's own
+    # uniqueness rule) and are all kept.
+    counts = [c for c in sv_columns.READ_COUNT_COLUMNS if c in merged_df.columns]
+    if counts:
+        reads = merged_df[counts].apply(
+            pd.to_numeric, errors="coerce").max(axis=1)
+        merged_df = merged_df.loc[
+            reads.sort_values(ascending=False, na_position="last",
+                              kind="stable").index]
+        others = [c for c in merged_df.columns if c not in counts]
+        merged_df = merged_df.drop_duplicates(
+            subset=others, keep="first").sort_index()
     else:
         merged_df = merged_df.drop_duplicates(keep="first")
+
+    first = [c for c in sv_columns.FUSION_COLUMNS if c in merged_df.columns]
+    merged_df = merged_df[first + [c for c in merged_df.columns if c not in first]]
 
     output_file = Path(output_folder) / "data_sv.txt"
     merged_df.to_csv(output_file, sep="\t", index=False)
@@ -504,10 +516,10 @@ def check_files(oldpath: str,
             logger.warning(f"No updater function for '{file_name}'. Skipping merge.")
     elif o_data.exists():
         logger.warning(f"'{file_name}' only in old; copying forward.")
-        shutil.copy(o_data, dest)
+        copy_content(o_data, dest)
     elif n_data.exists():
         logger.warning(f"'{file_name}' only in new; copying forward.")
-        shutil.copy(n_data, dest)
+        copy_content(n_data, dest)
     else:
         logger.warning(f"'{file_name}' not found in either folder. Skipping.")
 
@@ -562,7 +574,7 @@ def copy_metadata_files(oldpath: Path, newpath: Path, output: Path) -> None:
     meta_files.update({f.name: f for f in oldpath.glob("*meta*")})
     if meta_files:
         for file in meta_files.values():
-            shutil.copy(file, output)
+            copy_content(file, output)
     else:
         logger.warning("No meta files found in either study folder!")
 
