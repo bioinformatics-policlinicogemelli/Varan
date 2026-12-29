@@ -30,6 +30,7 @@ import string
 import subprocess
 import sys
 import zipfile
+from collections.abc import Collection
 from conf_path import code_path
 from dataclasses import dataclass
 from pathlib import Path
@@ -1086,10 +1087,9 @@ def write_clinical_sample(
         output_folder (str): Directory where the final file will be saved.
         table_dict (dict): Dictionary containing metrics (MSI, TMB) by sample ID.
         combined_output_used (bool): True if `table_dict` was built from a real
-            CombinedOutput folder (fill_from_combined); False if it was built as a
-            fallback straight from sample.tsv (fill_from_file). Used to log which
-            source MSI/TMB actually came from, and to avoid comparing sample.tsv
-            against itself when no CombinedOutput was ever provided.
+            CombinedOutput folder (fill_from_combined); False if it was built
+            straight from sample.tsv (fill_from_file). In that case a marker
+            that no sample has is left out.
 
     Raises:
         NameError: If expected columns or header definitions are missing or incorrect.
@@ -1127,40 +1127,18 @@ def write_clinical_sample(
             2: "TMB",
             3: "MSI_THR",
             4:"TMB_THR"})
-        source = "CombinedOutput" if combined_output_used else "sample.tsv"
-        logger.info(
-            f"MSI/TMB values written to data_clinical_sample.txt were taken from {source}.")
+        if not combined_output_used:
+            logger.info("MSI and TMB taken from sample.tsv")
 
         try:
-            if combined_output_used:
-                msi_sample = pd.to_numeric(data_clin_samp["MSI"], errors="coerce")
-                msi_combined = pd.to_numeric(combout_df["MSI"], errors="coerce")
-                tmb_sample = pd.to_numeric(data_clin_samp["TMB"], errors="coerce")
-                tmb_combined = pd.to_numeric(combout_df["TMB"], errors="coerce")
-
-                msi_mismatch = ((msi_sample != msi_combined)
-                                 & msi_sample.notna() & msi_combined.notna()).any()
-                tmb_mismatch = ((tmb_sample != tmb_combined)
-                                 & tmb_sample.notna() & tmb_combined.notna()).any()
-
-                if msi_mismatch or tmb_mismatch:
-                    logger.warning(
-                        "MSI and/or TMB values reported in sample.tsv differ from "
-                        "the ones computed from CombinedOutput! CombinedOutput "
-                        "values were used, sample.tsv values were discarded.")
-            try:
-                data_clin_samp = data_clin_samp.drop(
-                    columns=["MSI", "TMB", "MSI_THR", "TMB_THR"])
-            except KeyError as err:
-                logger.critical(
-                    "MSI_THR or TMB_THR columns were removed or modified from template."
-                    " Please use the correct template!")
-                msg = "Exiting from script!"
-                raise NameError(msg) from err
+            data_clin_samp = data_clin_samp.drop(
+                columns=["MSI", "TMB", "MSI_THR", "TMB_THR"])
         except KeyError as err:
-            logger.warning("No MSI or TMB columns found in template.")
+            logger.critical(
+                "MSI, TMB, MSI_THR or TMB_THR columns were removed or modified "
+                "from template. Please use the correct template!")
             msg = "Exiting from script!"
-            raise(KeyError(msg)) from err
+            raise NameError(msg) from err
 
         final_data_sample = data_clin_samp.merge(
             combout_df, on=["PATIENT_ID", "SAMPLE_ID"])
@@ -2135,6 +2113,11 @@ def _resolve_biomarker_threshold(
         return thr_given
 
     if value_present:
+        if tsv.to_number(value) is None:
+            logger.warning(
+                f"Sample {sample_id}: {marker_name} '{value}' is not a number, "
+                f"{marker_name}_THR cannot be computed")
+            return "NA"
         return compute_thr(value)
 
     return "NA"
@@ -2203,6 +2186,64 @@ def fill_from_file(
     return table_dict_patient
 
 
+def typed_markers(sample_tsv: pd.DataFrame) -> set[tuple[str, str]]:
+    """Return the (SAMPLE_ID, "MSI" or "TMB") pairs filled in sample.tsv.
+
+    A marker is filled in if its value, its THR or both are.
+    """
+    return {
+        (row["SAMPLE_ID"], marker)
+        for _, row in sample_tsv.iterrows() for marker in ("MSI", "TMB")
+        if not (_is_blank_value(row.get(marker))
+                and _is_blank_value(row.get(f"{marker}_THR")))}
+
+
+def keep_typed_values(
+    combined: dict[str, list],
+    from_file: dict[str, list],
+    typed: set[tuple[str, str]]) -> dict[str, list]:
+    """Replace the MSI and TMB of the Combined files with those of sample.tsv.
+
+    Decided per sample, and separately for MSI and TMB: what is written in
+    sample.tsv is never overwritten.
+
+    Args:
+        combined (dict): Result of fill_from_combined().
+        from_file (dict): Result of fill_from_file().
+        typed (set): Result of typed_markers().
+
+    Returns:
+        dict: combined, with the values and labels of the typed markers.
+
+    """
+    def differ(typed_cell: object, combined_cell: object) -> bool:
+        if _is_blank_value(typed_cell) or _is_blank_value(combined_cell):
+            return False
+        numbers = tsv.to_number(typed_cell), tsv.to_number(combined_cell)
+        if None not in numbers:
+            return numbers[0] != numbers[1]
+        return str(typed_cell).strip() != str(combined_cell).strip()
+
+    # Rows are [PATIENT_ID, MSI, TMB, MSI_THR, TMB_THR]
+    for marker, value, label in (("MSI", 1, 3), ("TMB", 2, 4)):
+        kept = [sample for sample in combined if (sample, marker) in typed]
+        read = [sample for sample in combined if (sample, marker) not in typed]
+        for source, samples in (
+                ("sample.tsv", kept), ("CombinedVariantOutput", read)):
+            if samples:
+                logger.info(f"{marker} taken from {source}: {', '.join(samples)}")
+        for sample in kept:
+            new, old = from_file[sample], combined[sample]
+            if differ(new[value], old[value]) or differ(new[label], old[label]):
+                logger.warning(
+                    f"{marker} of {sample}: sample.tsv ("
+                    f"{'no value' if _is_blank_value(new[value]) else new[value]}, "
+                    f"{new[label]}) differs from the CombinedVariantOutput "
+                    f"({old[value]}, {old[label]}). The one of sample.tsv is kept.")
+            old[value], old[label] = new[value], new[label]
+    return combined
+
+
 def liquid_msi_label(sum_jsd: float) -> str:
     """Return the MSI_THR label of an Illumina liquid sample."""
     return "Unstable" if sum_jsd > get_msi_liquid_threshold() else "Stable"
@@ -2258,7 +2299,8 @@ def fill_from_combined(
     msi_sites_thr: str,
     msi_thr: str,
     tmb: dict[str, str],
-    output_folder: str) -> dict[str, list]:
+    output_folder: str,
+    typed: Collection[tuple[str, str]] = ()) -> dict[str, list]:
     """Extract MSI and TMB from combined output files and update clinical dict.
 
     Args:
@@ -2269,6 +2311,8 @@ def fill_from_combined(
         tmb (dict): Map TMB categories to threshold conditions.
         output_folder (str): Study folder, where the samples whose MSI
             validity could not be checked are listed for the report.
+        typed (Collection): Markers filled in sample.tsv (see typed_markers):
+            no message for them, since these values will not be used.
 
     Returns:
         dict: Updated clinical data dictionary.
@@ -2279,8 +2323,9 @@ def fill_from_combined(
         try:
             tmv_msi = tsv.get_msi_tmb(Path(v), SAMPLE_TYPE)
         except Exception:
-            logger.error(f"Something went wrong reading CombinedOutput for sample "
-                         f"{k}! MSI/TMB set to NA for this sample.")
+            if not {(k, "MSI"), (k, "TMB")} <= set(typed):
+                logger.error(f"Something went wrong reading CombinedOutput for sample "
+                             f"{k}! MSI/TMB not in sample.tsv set to NA for this sample.")
             # Keep table_dict_patient[k] the same length as every successfully
             # processed sample (4 appends below) - otherwise
             # pd.DataFrame.from_dict(table_dict_patient) in write_clinical_sample
@@ -2291,7 +2336,7 @@ def fill_from_combined(
         msi_value, msi_label, unchecked = classify_msi(
             Path(v), tmv_msi["MSI"][0][1], tmv_msi["MSI"][1][1],
             msi_sites_thr, msi_thr)
-        if unchecked:
+        if unchecked and (k, "MSI") not in typed:
             msi_unchecked.append(f"{k} ({unchecked})")
         table_dict_patient[k].extend(
             [msi_value, tmv_msi["TMB_Total"], msi_label])
@@ -2299,7 +2344,8 @@ def fill_from_combined(
         if tsv.to_number(tmv_msi["TMB_Region"]) == 0:
             # No coding region had enough coverage: DRAGEN reports a TMB of 0,
             # but it is a division by zero, not a low TMB.
-            logger.warning(f"TMB of {k} not evaluable: coding region of 0 Mb")
+            if (k, "TMB") not in typed:
+                logger.warning(f"TMB of {k} not evaluable: coding region of 0 Mb")
             table_dict_patient[k][-2] = "NA"
             table_dict_patient[k].append(NOT_EVALUABLE)
         elif tmv_msi["TMB_Total"] != "NA":
@@ -2310,8 +2356,9 @@ def fill_from_combined(
                     found = True
                     break
             if not found:
-                logger.warning(
-                    f"TMB {tmv_msi['TMB_Total']} out of range for {k}")
+                if (k, "TMB") not in typed:
+                    logger.warning(
+                        f"TMB {tmv_msi['TMB_Total']} out of range for {k}")
                 table_dict_patient[k].append("Out of threshold ranges")
         else:
             table_dict_patient[k].append("NA")
@@ -3398,18 +3445,24 @@ def _walk_write_clinical_tables(ctx: WalkContext) -> None:
     msi_thr = config.get("MSI", "THRESHOLD_MSI")
     tmb_thr = ast.literal_eval(config.get("TMB", "THRESHOLD_TMB"))
 
+    from_file = fill_from_file(
+        {k: list(v) for k, v in table_dict_patient.items()},
+        file_input_sample, msi_thr, tmb_thr)
+
     combined_output = Path(ctx.input_folder) / "CombinedOutput"
     if combined_output.exists() and len(list(combined_output.iterdir())) > 0:
         msi_sites_thr = config.get("MSI", "THRESHOLD_SITES")
 
         combined_dict = get_combined_variant_output_from_folder(
             ctx.input_folder, ctx.clin_file, isinputfile)
-        new_table_dict_patient = fill_from_combined(
-            combined_dict, table_dict_patient,
-            msi_sites_thr, msi_thr, tmb_thr, ctx.output_folder)
+        typed = typed_markers(file_input_sample)
+        new_table_dict_patient = keep_typed_values(
+            fill_from_combined(
+                combined_dict, table_dict_patient,
+                msi_sites_thr, msi_thr, tmb_thr, ctx.output_folder, typed),
+            from_file, typed)
     else:
-        new_table_dict_patient = fill_from_file(
-            table_dict_patient, file_input_sample, msi_thr, tmb_thr)
+        new_table_dict_patient = from_file
         combined_dict = {}
 
     write_clinical_sample(ctx.clin_sample_path, ctx.output_folder, new_table_dict_patient,

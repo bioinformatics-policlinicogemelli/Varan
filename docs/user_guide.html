@@ -196,10 +196,10 @@ input_folder/
                 <li><span class="highlight">snv_path</span>: path to SNV file for every sample. The file belongs to the sample of the row, whatever its name is. If the sample name inside the VCF is not the SAMPLE_ID, a warning is written in the log and in the report.</li>
                 <li><span class="highlight">cnv_path</span>: path to CNV file for every sample. Same rules as snv_path.</li>
                 <li><span class="highlight">cnv_path</span>: path to Combined Variant Output file for every sample.</li>
-                <li><span class="highlight">MSI</span>: MSI value for every sample.</li>
+                <li><span class="highlight">MSI</span>: MSI value for every sample. MSI, TMB, MSI_THR and TMB_THR are never overwritten: leave them empty to read them from the Combined Variant Output.</li>
                 <li><span class="highlight">TMB</span>: TMB value for every sample.</li>
-                <li><span class="highlight">MSI_THR</span>: MSI categorization based on the threshold set in the <i>conf.ini</i> file.</li>
-                <li><span class="highlight">TMB_THR</span>: TMB categorization based on the threshold set in the <i>conf.ini</i> file.</li>
+                <li><span class="highlight">MSI_THR</span>: MSI categorization. If empty, it is based on the threshold set in the <i>conf.ini</i> file.</li>
+                <li><span class="highlight">TMB_THR</span>: TMB categorization. If empty, it is based on the threshold set in the <i>conf.ini</i> file.</li>
             </ul>
             <p>⚠️ The user can add new columns starting from the last one.</p>
             
@@ -362,7 +362,7 @@ THRESHOLD_SITES = &lt; string &gt;
 THRESHOLD_MSI = &lt; string &gt;
 THRESHOLD_MSI_LIQUID = &lt; float &gt;</pre>
 
-            ⚠️ THRESHOLD_SITES value will be used only if MSI information is extracted from Combined Variant Output files. If MSI is directly reported as a value inside the input tsv, only THRESHOLD_MSI will be applied (THRESHOLD_MSI_LIQUID if PIPELINE is illumina_liquid: the value must be the SUM_JSD). If MSI_THR is also filled in, both are kept as they are.<br>
+            ⚠️ THRESHOLD_SITES value will be used only if MSI information is extracted from Combined Variant Output files. If MSI is directly reported as a value inside the input tsv, only THRESHOLD_MSI will be applied (THRESHOLD_MSI_LIQUID if PIPELINE is illumina_liquid: the value must be the SUM_JSD). If MSI_THR is also filled in, both are kept as they are. This is decided for each sample, and in the same way for TMB: the samples without a value in the input tsv are read from the Combined Variant Output. If the two differ, a warning is written in the log.<br>
 
             ⚠️ THRESHOLD_SITES is used for solid samples only. For liquid samples, whose Combined Variant Output does not report the number of sites, the result is valid if ResultIsValid is true in the file &lt;sample&gt;.microsat_output.json, searched in the same folder. If this file is missing the MSI value is kept and a warning is written in the log and in the report.<br>
 
