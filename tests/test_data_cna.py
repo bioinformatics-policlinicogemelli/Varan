@@ -61,7 +61,7 @@ class DataCnaSamplesTest(unittest.TestCase):
             "TC": [tc.get(s) for s in vcfs],
         }).to_csv(self.input / "sample.tsv", sep="\t", index=False)
 
-        def fake_annotator(cmd, **_kwargs):
+        def fake_annotator(cmd, *_args):
             table = pd.read_csv(cmd[cmd.index("-i") + 1], sep="\t", dtype=str)
             table["ONCOGENIC"] = [
                 "Oncogenic" if s in oncogenic else "Unknown"
@@ -77,7 +77,7 @@ class DataCnaSamplesTest(unittest.TestCase):
 
         with mock.patch.object(walk.config, "get", side_effect=fake_get), \
                 mock.patch.object(walk, "ONCOKB_FILTER", ["Oncogenic"]), \
-                mock.patch.object(walk.subprocess, "run",
+                mock.patch.object(walk.oncokb_runner, "run_annotator",
                                   side_effect=fake_annotator):
             walk.cnv_type_from_folder(
                 self.input, vcf_samples.match_vcfs(

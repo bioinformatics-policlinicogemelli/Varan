@@ -25,7 +25,6 @@ import ast
 import contextlib
 import os
 import secrets
-import shlex
 import shutil
 import string
 import subprocess
@@ -41,6 +40,7 @@ from loguru import logger
 
 import clinvar_column
 import oncokb_token
+import oncokb_runner
 import sv_columns
 import tsv
 import vcf2tab_cnv
@@ -53,11 +53,6 @@ from sample_ids import ID_DTYPES
 
 config = ConfigParser()
 config_file = config.read(conf_path())
-
-# The OncoKB FusionAnnotator, run through oncokb_run.py (see oncokb_token).
-FUSION_ANNOTATOR = " ".join(shlex.quote(p) for p in (
-    sys.executable, code_path("oncokb_run.py"),
-    code_path("oncokb-annotator", "FusionAnnotator.py")))
 
 VCF2MAF = config.get("Paths", "VCF2MAF")
 REF_FASTA = config.get("Paths", "REF_FASTA")
@@ -184,7 +179,7 @@ def annotate_cna(path_cna: str, output_folder: str) -> None:
         "-i", path_cna,
         "-o", out,
         "-f", "individual"]
-    subprocess.run(cmd, check=True)
+    oncokb_runner.run_annotator(cmd, "CNA", output_folder)
 
     cna = pd.read_csv(out, sep="\t", dtype={**ID_DTYPES, "Copy_Number_Alteration": int})
     # TODO aggiungere filtering in base a voce inserita nel conf.ini
@@ -471,7 +466,8 @@ def cnv_type_from_folder(input_path: str,
                         "-z"
                         ]
                     
-                    subprocess.run(cmd, check=True)
+                    oncokb_runner.run_annotator(
+                        cmd, f"sample {sample_df} (CNA)", output_folder)
 
                     df_path.unlink(missing_ok=True)
 
@@ -1551,7 +1547,8 @@ def annotate_fusion(
     cancer: str,
     fusion_table_file: str,
     data_sv: pd.DataFrame,
-    input_file: pd.DataFrame) -> str:
+    input_file: pd.DataFrame,
+    output_folder: str) -> str:
     """Annotate fusion events with OncoKB FusionAnnotator.
 
     Args:
@@ -1560,6 +1557,8 @@ def annotate_fusion(
         data_sv (pd.DataFrame): DataFrame with fusion data.
         input_file (pd.DataFrame): Clinical data with SAMPLE_ID and optionally
         ONCOTREE_CODE.
+        output_folder (str): The study's output folder (the OncoKB data
+        release is recorded there, see oncokb_runner).
 
     Returns:
         str: Path to annotated fusion output file.
@@ -1573,16 +1572,22 @@ def annotate_fusion(
             right_on="SAMPLE_ID")
         fusion_table_df.to_csv(fusion_table_file, sep="\t", index=False)
         fusion_table_file_out = fusion_table_file.with_suffix(".ann.txt")
-        os.system(
-            f"{FUSION_ANNOTATOR} "
-            f"-i {fusion_table_file} -o {fusion_table_file_out}")
+        cmd = [
+            sys.executable, code_path("oncokb_run.py"),
+            code_path("oncokb-annotator", "FusionAnnotator.py"),
+            "-i", str(fusion_table_file),
+            "-o", str(fusion_table_file_out)]
 
     else:
         fusion_table_file_out = fusion_table_file.with_suffix(".ann.txt")
-        os.system(
-            f"{FUSION_ANNOTATOR} "
-            f"-i {fusion_table_file} -o {fusion_table_file_out} "
-            f"-t {cancer.upper()}")
+        cmd = [
+            sys.executable, code_path("oncokb_run.py"),
+            code_path("oncokb-annotator", "FusionAnnotator.py"),
+            "-i", str(fusion_table_file),
+            "-o", str(fusion_table_file_out),
+            "-t", cancer.upper()]
+
+    oncokb_runner.run_annotator(cmd, "fusions", output_folder)
 
     return fusion_table_file_out
 
@@ -2330,7 +2335,7 @@ def walk_folder(
             data_sv = pd.read_csv(fusion_table_file, sep="\t", dtype=ID_DTYPES)
             input_file = pd.read_csv(clin_sample_path, sep="\t", dtype=ID_DTYPES)
             fusion_table_file_out = annotate_fusion(
-                cancer, fusion_table_file, data_sv, input_file)
+                cancer, fusion_table_file, data_sv, input_file, output_folder)
 
             if "o" in filters:
                 fus_file = pd.read_csv(fusion_table_file_out, sep="\t", dtype=ID_DTYPES)
