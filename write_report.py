@@ -1552,9 +1552,9 @@ def write_report_extract(original_study: str, new_study: str,
         <p><strong>Cases_sequenced:</strong></p>
         """
 
-    sample_count = len(extracted_samples_sequenced)
-    sample_list = ", ".join(extracted_samples_sequenced)
     if extracted_samples_sequenced:
+        sample_count = len(extracted_samples_sequenced)
+        sample_list = ", ".join(extracted_samples_sequenced)
         html_content += (
             f"""
             <p>&emsp;<strong>Extracted:</strong> {sample_count} samples
