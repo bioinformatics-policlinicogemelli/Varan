@@ -478,7 +478,7 @@ def build_warnings_section(
     Centralizes what used to be scattered across an inline mention (ghost samples)
     and log files nobody reads unless something already looks wrong
     (noParsed_snv.log, noParsed_cnv.log, sampleID_dup.log,
-    msi_not_checked.log). The cBioPortal
+    msi_not_checked.log, vcf_sample_names.log). The cBioPortal
     validation result is shown here too, as a simple status - full validator
     detail lives in its own dedicated report_validate.html, linked from here.
 
@@ -516,6 +516,9 @@ def build_warnings_section(
         ("sampleID_dup.log", "Duplicate sample IDs encountered"),
         ("msi_not_checked.log",
          "MSI validity not checked, value and label kept"),
+        ("vcf_sample_names.log",
+         "VCF files with a sample name other than the SAMPLE_ID. The data are "
+         "under the SAMPLE_ID, check that the files are the right ones"),
     ]:
         log_path = output_path / log_name
         if log_path.exists():

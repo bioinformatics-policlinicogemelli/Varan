@@ -108,12 +108,11 @@ class CaseListsTest(unittest.TestCase):
         maf("S1_2.hard-filtered.FILTERED.vcf.maf")
         maf("S3.colocated_layer1.vcf.maf")
         maf("S4.vcf.maf", "")
-        self.write("sample.tsv", [
-            "SAMPLE_ID\tsnv_path", "S0\t/x/lib1.vcf", "S1\t", "S1_2\t",
-            "S3\t/x/S3.vcf", "S4\t/x/S4.vcf"])
-        # S1 has no VCF, S3 no main MAF, S4 an empty one
+        # S1 has no MAF, S3 no main one, S4 an empty one
         self.assertEqual(
-            concatenate.sequenced_samples(self.dir / "sample.tsv", self.dir),
+            concatenate.sequenced_samples(
+                {"lib1.vcf": "S0", "S1.vcf": "S1", "S1_2.hard-filtered.vcf": "S1_2",
+                 "S3.vcf": "S3", "S4.vcf": "S4"}, self.dir),
             ["S0", "S1_2"])
 
 
