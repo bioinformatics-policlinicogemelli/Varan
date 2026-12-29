@@ -62,7 +62,7 @@ CLINV = config.get("Paths", "CLINV")
 PLOIDY = int(config.get("Cna", "PLOIDY"))
 SAMPLE_TYPE = (config.get("Sample_Type", "TYPE").strip().strip('"').strip("'").upper())
 THRESHOLD_MSI_LIQUID = float(config.get("MSI", "THRESHOLD_MSI_LIQUID"))
-MSI_NOT_EVALUABLE = "Not evaluable"
+NOT_EVALUABLE = "Not evaluable"
 MSI_UNCHECKED_LOG = "msi_not_checked.log"
 
 output_filtered = "snv_filtered"
@@ -2287,7 +2287,7 @@ def classify_msi(
     if SAMPLE_TYPE == "LIQUID":
         valid, reason = tsv.get_msi_validity(combined_output, msi_score)
         if valid is False:
-            return "NA", MSI_NOT_EVALUABLE, ""
+            return "NA", NOT_EVALUABLE, ""
         if score is None:
             return "NA", "NA", ""
         label = "Unstable" if score >= THRESHOLD_MSI_LIQUID else "Stable"
@@ -2297,7 +2297,7 @@ def classify_msi(
     if sites is None:
         return "NA", "NA", ""
     if not eval(str(sites) + msi_sites_thr):
-        return "NA", MSI_NOT_EVALUABLE, ""
+        return "NA", NOT_EVALUABLE, ""
     if score is None:
         return "NA", "NA", ""
     return msi_score, "Stable" if eval(str(score) + msi_thr) else "Unstable", ""
@@ -2347,7 +2347,13 @@ def fill_from_combined(
         table_dict_patient[k].extend(
             [msi_value, tmv_msi["TMB_Total"], msi_label])
 
-        if tmv_msi["TMB_Total"] != "NA":
+        if tsv.to_number(tmv_msi["TMB_Region"]) == 0:
+            # No coding region had enough coverage: DRAGEN reports a TMB of 0,
+            # but it is a division by zero, not a low TMB.
+            logger.warning(f"TMB of {k} not evaluable: coding region of 0 Mb")
+            table_dict_patient[k][-2] = "NA"
+            table_dict_patient[k].append(NOT_EVALUABLE)
+        elif tmv_msi["TMB_Total"] != "NA":
             found = False
             for _k, _v in tmb.items():
                 if eval(tmv_msi["TMB_Total"] + _v):

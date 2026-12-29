@@ -352,6 +352,8 @@ THRESHOLD_TMB = &lt; {'string':'string', 'string':'string', ...} &gt;</pre>
 
             i.e. THRESHOLD = {'Low':'&lt;=5', 'Medium':'&lt;10', 'High':'&gt;=10'} where the string before ':' is the label assigned to TMB value, while the other is the specific threshold (i.e. for a sample with TMB=15, a label 'High' will be reported in the clinical sample data).
 
+            <br><br>⚠️ If the Combined Variant Output reports a coding region of 0 megabases, the TMB was not measured: TMB = NA and TMB_THR = "Not evaluable".
+
             <h6>MSI</h6>
             <p>Here MSI thresholds for sites and values can be specified.</p>
             <pre>[MSI]
