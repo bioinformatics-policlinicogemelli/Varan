@@ -210,6 +210,49 @@ def build_cna_matrix(calls: pd.DataFrame,
     return matrix.reindex(index=rows, columns=columns, fill_value=0)
 
 
+def annotate_cna(calls: pd.DataFrame,
+                 intermediate_dir: Path,
+                 output_folder: str,
+                 cancer: str) -> pd.DataFrame:
+    """Annotate CNA calls with OncoKB, one sample at a time.
+
+    Args:
+        calls (pd.DataFrame): One row per call, with Tumor_Sample_Barcode,
+            Hugo_Symbol, Copy_Number_Alteration and ONCOTREE_CODE. Not empty.
+        intermediate_dir (Path): Where the annotated tables are written.
+        output_folder (str): The study's output folder.
+        cancer (str): Cancer type of the samples without ONCOTREE_CODE.
+
+    Returns:
+        pd.DataFrame: The calls, with the OncoKB columns.
+
+    """
+    ann_dir = intermediate_dir / "01_CNV_ann"
+    ann_dir.mkdir(exist_ok=True)
+    to_annotate = intermediate_dir / "tmp_ann.txt"
+    annotated = []
+    for sample, sample_calls in calls.groupby("Tumor_Sample_Barcode", sort=False):
+        out = ann_dir / f"00_temp_cna_annotated_{sample}.txt"
+        sample_calls.to_csv(to_annotate, sep="\t", index=False)
+        code = sample_calls["ONCOTREE_CODE"].iloc[0]
+        oncokb_runner.run_annotator([
+            sys.executable, code_path("oncokb_run.py"),
+            code_path("oncokb-annotator", "CnaAnnotator.py"),
+            "-i", str(to_annotate),
+            "-o", str(out),
+            "-f", "individual",
+            "-t", code if pd.notna(code) and code else cancer,
+            "-z"], f"sample {sample} (CNA)", output_folder)
+        annotated.append(pd.read_csv(
+            out, sep="\t", dtype={**ID_DTYPES, "Copy_Number_Alteration": int}))
+        to_annotate.unlink(missing_ok=True)
+
+    annotated = pd.concat(annotated, ignore_index=True)
+    annotated.to_csv(
+        intermediate_dir / "02_CNV_annotated_merged.txt", sep="\t", index=False)
+    return annotated
+
+
 def cnv_type_from_folder(input_path: str,
                          cnv_samples: dict[str, vcf_samples.VcfSample],
                          output_folder: str,
@@ -379,15 +422,18 @@ def cnv_type_from_folder(input_path: str,
         cnv_kit = config.get("Cna", "CNVKIT_algorithm")
         cnv_kit = check_bool(cnv_kit)
 
-        if cnv_kit:
-            intermediate_dir = Path(output_folder) / "intermediate"
-            intermediate_dir.mkdir(parents=True, exist_ok=True)
+        intermediate_dir = Path(output_folder) / "intermediate"
+        if not Path(input_path).is_file():
+            input_file = pd.read_csv(
+                Path(input_path) / "sample.tsv", sep="\t", dtype=ID_DTYPES)
+        else:
+            input_file = pd.read_csv(input_path, sep="\t", dtype=ID_DTYPES)
+        if "ONCOTREE_CODE" not in input_file.columns:
+            input_file["ONCOTREE_CODE"] = cancer
+        input_file["Tumor_Sample_Barcode"] = input_file["SAMPLE_ID"]
 
-            if not Path(input_path).is_file():
-                input_file = pd.read_csv(
-                    Path(input_path) / "sample.tsv", sep="\t", dtype=ID_DTYPES)
-            else:
-                input_file = pd.read_csv(input_path, sep="\t", dtype=ID_DTYPES)
+        if cnv_kit:
+            intermediate_dir.mkdir(parents=True, exist_ok=True)
 
             if "TC" not in input_file.columns:
                 input_file["TC"] = np.nan
@@ -397,11 +443,6 @@ def cnv_type_from_folder(input_path: str,
                 nan_sbj = list(nan_sbj["SAMPLE_ID"])
                 logger.warning(
                     f"Some subject have NaN TC in tsv input file: {nan_sbj}!")
-
-            if "ONCOTREE_CODE" not in input_file.columns:
-                input_file["ONCOTREE_CODE"] = cancer
-
-            input_file["Tumor_Sample_Barcode"] = input_file["SAMPLE_ID"]
 
             # The thresholds of this algorithm depend on TC: without it a
             # sample cannot be classified, which is not the same as having no
@@ -446,56 +487,10 @@ def cnv_type_from_folder(input_path: str,
                 return sid_path
 
             if oncokb:
-
-                out_can_ann=intermediate_dir / "01_CNV_ann"
-                out_can_ann.mkdir(exist_ok=True)
-
-                temppath_df=pd.read_csv(temppath, sep="\t", dtype=ID_DTYPES)
-                
-                df_all=pd.DataFrame()
-                for sample_df in temppath_df["Tumor_Sample_Barcode"].unique():
-                    
-                    out = Path(out_can_ann) / temppath.name.replace(
-                    "toannotate.txt", f"annotated_{sample_df}.txt")
-
-                    df_tmp=temppath_df[temppath_df["Tumor_Sample_Barcode"]==sample_df]
-                    df_path=intermediate_dir / "tmp_ann.txt"
-                    df_tmp.to_csv(df_path, sep="\t", index=False)
-
-                    cmd = [
-                        sys.executable, code_path("oncokb_run.py"),
-                        code_path("oncokb-annotator", "CnaAnnotator.py"),
-                        "-i", str(df_path),
-                        "-o", str(out),
-                        "-f", "individual",
-                        "-t", df_tmp["ONCOTREE_CODE"].unique()[0],
-                        "-z"
-                        ]
-
-                    oncokb_runner.run_annotator(
-                        cmd, f"sample {sample_df} (CNA)", output_folder)
-
-                    df_path.unlink(missing_ok=True)
-
-                all_ann_files = list(out_can_ann.glob("*annotated_*.txt"))
-                if not all_ann_files:
-                    logger.warning(
-                        "No sample in this run had a Copy Number Alteration "
-                        "call of |2| (amplification or deep deletion) to "
-                        "annotate with OncoKB - skipping CNA annotation and "
-                        "leaving data_cna.txt unwritten for this run, "
-                        "consistently with the no-CNVKIT_algorithm path.")
-                    return sid_path
-                merged_df = pd.concat(
-                    [pd.read_csv(f, sep="\t", dtype=ID_DTYPES) for f in all_ann_files],
-                    ignore_index=True
-                )
-                out = intermediate_dir / "02_CNV_annotated_merged.txt"
-                merged_df.to_csv(out, sep="\t", index=False)
-
                 name = "03_annotated_oncokb_CNA_ndiscrete.txt"
-                cna = pd.read_csv(out, sep="\t",
-                                  dtype={**ID_DTYPES, "Copy_Number_Alteration": int})
+                cna = annotate_cna(
+                    pd.read_csv(temppath, sep="\t", dtype=ID_DTYPES),
+                    intermediate_dir, output_folder, cancer)
                 if "o" in filters:
                     cna = filter_oncokb(cna, "Cna", "ONCOKB_FILTER_CNV")
             else:
@@ -554,6 +549,21 @@ def cnv_type_from_folder(input_path: str,
             df_table_filt.loc[:, "Tumor_Sample_Barcode"] = df_table_filt[
                 "Tumor_Sample_Barcode"].str.replace(
                     ".cnv.bam", "", regex=True)
+
+            # Same OncoKB rules as with CNVKIT_algorithm: this setting only
+            # changes how a CNA is classified.
+            if oncokb and not df_table_filt.empty:
+                intermediate_dir.mkdir(parents=True, exist_ok=True)
+                df_table_filt = annotate_cna(
+                    df_table_filt[["Tumor_Sample_Barcode", "Hugo_Symbol",
+                                   "FC", "Copy_Number_Alteration"]].merge(
+                        input_file[["Tumor_Sample_Barcode", "ONCOTREE_CODE"]]
+                        .drop_duplicates("Tumor_Sample_Barcode"),
+                        on="Tumor_Sample_Barcode", how="left"),
+                    intermediate_dir, output_folder, cancer)
+                if "o" in filters:
+                    df_table_filt = filter_oncokb(
+                        df_table_filt, "Cna", "ONCOKB_FILTER_CNV")
 
             data_cna = build_cna_matrix(
                 df_table_filt, analysed_samples,

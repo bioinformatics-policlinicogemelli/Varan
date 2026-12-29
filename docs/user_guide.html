@@ -341,10 +341,11 @@ SIFT = &lt; ['string','string',...] &gt;</pre>
             <pre>[Cna]
 HEADER_CNV = &lt; ['string','string',...] &gt;
 PLOIDY = &lt; int &gt;
-CNVkit = &lt; boolean &gt;
+CNVKIT_algorithm = &lt; boolean &gt;
 ONCOKB_FILTER_CNV = &lt; ['string','string',...] &gt;</pre>
 
             <p>⚠️ Ploidy will be used to evaluate copy number discretization using <a href="https://cnvkit.readthedocs.io/en/stable/pipeline.html">cnvkit formula</a>.</p>
+            <p>⚠️ With -k, CNAs are annotated with OncoKB, whatever the value of CNVKIT_algorithm. With -k and -f o, only the CNAs with one of the ONCOKB_FILTER_CNV values are kept.</p>
 
             <h6>TMB</h6>
             <p>Here TMB thresholds can be specified.</p>
@@ -776,7 +777,7 @@ study_name
             <p>(*) Filtered MAF files will be stored in the MAF_Onco_filtered or MAF_Filtered folders, depending on whether the MAFs were annotated with OncoKB.</p>
             <p>(**) MAF_OncoKB folder will be created only if the <code>-k</code> option is set and will contain all the MAF with OncoKB annotations.</p>
             <p>(***) A folder containing MAF files. It will be zipped if <code>ZIP_MAF</code> is set as True in <i>conf.ini</i>.</p>
-            <p>(****) Staging files produced while building the CNA table (e.g. <i>temp_cna_toannotate.txt</i>, <i>CNV_ann/</i>, <i>CNV_annotated_merged.txt</i>, <i>CNA_ndiscrete.txt</i>/<i>annotated_oncokb_CNA_ndiscrete.txt</i>) - not meant to be opened directly, kept here instead of the study root so the final, cBioPortal-loadable files stand out. Only created when CNVKIT_algorithm = True.</p>
+            <p>(****) Staging files produced while building the CNA table (e.g. <i>temp_cna_toannotate.txt</i>, <i>CNV_ann/</i>, <i>CNV_annotated_merged.txt</i>, <i>CNA_ndiscrete.txt</i>/<i>annotated_oncokb_CNA_ndiscrete.txt</i>) - not meant to be opened directly, kept here instead of the study root so the final, cBioPortal-loadable files stand out. Only created when CNVKIT_algorithm = True or with -k.</p>
 
             <p align="justify">When input is sourced from Illumina TSO500 <i>CombinedVariantOutput</i> files, <i>data_clinical_sample.txt</i> also gains a few extra columns automatically: <code>EXONIC_BRCA1</code>/<code>EXONIC_BRCA2</code> (exon-level CNV status, from the <code>[Exon-Level CNVs]</code> section) and <code>GENOMIC_INSTABILITY_SCORE</code>/<code>TUMOR_FRACTION</code>/<code>PLOIDY</code> (from the <code>[GIS]</code> section, populated only for samples run with the TSO500 HRD feature enabled - "NA" otherwise). Splice variants from the <code>[Splice Variants]</code> section, when present, are added to <i>data_sv.txt</i> as their own rows (<code>Class = SPLICE</code>).</p>
 
