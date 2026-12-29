@@ -15,13 +15,22 @@
 """Functions for extracting key metrics like TMB, MSI, and genomic fusions.
 
 - `get_msi_tmb`: Extracts TMB and MSI data from a file.
+- `get_msi_validity`: Tells whether DRAGEN considers a ctDNA MSI result valid.
 - `split_hugo_symbols`: Splits Hugo symbols by common delimiters.
 - `get_fusions`: Extracts fusion events, including gene pairs and locations.
 - `main`: Processes fusion data using the above functions.
 
 """
 
+import json
+import math
+from pathlib import Path
+
 from loguru import logger
+
+COMBINED_SUFFIX = "_CombinedVariantOutput.tsv"
+MSI_JSON_SUFFIX = ".microsat_output.json"
+
 
 def get_msi_tmb(input_file: str, sample_type: str) -> dict:
     """Extract MSI and TMB data from an input_file file.
@@ -38,7 +47,8 @@ def get_msi_tmb(input_file: str, sample_type: str) -> dict:
     -------
     dict
         A dictionary containing the TMB total and MSI data.
-        The MSI data is stored as a list of tuples
+        The MSI data is stored as a list of tuples. ctDNA files do not report
+        the usable sites, which stay "NA": see get_msi_validity.
 
     """
     data = {"TMB_Total": "NA", "MSI": []}
@@ -66,7 +76,6 @@ def get_msi_tmb(input_file: str, sample_type: str) -> dict:
                 if "Usable MSI Sites" in riga:
                     logger.warning("Sample_Type on conf.ini is set to LIQUID, but the sample appears to be SOLID. MSI value could be empty!")
                 if "SUM_JSD" in riga:
-                    msi_dic["Usable_MSI"] = "50" # to bypass control
                     msi_dic["Tot_MSI_unstable"] = campi[1]
         
         data["MSI"] = [
@@ -74,6 +83,57 @@ def get_msi_tmb(input_file: str, sample_type: str) -> dict:
             ("Tot_MSI_unstable", msi_dic["Tot_MSI_unstable"])
         ]
         return data
+
+
+def to_number(value: object) -> float | None:
+    """Return value as a float, or None if it is not a finite number."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def get_msi_validity(combined_output: Path, sum_jsd: str) -> tuple[bool | None, str]:
+    """Tell whether DRAGEN considers the MSI result of a ctDNA sample valid.
+
+    The CombinedVariantOutput file of ctDNA samples only has the MSI score. Its
+    validity (ResultIsValid, false when too few sites were assessed) is in
+    <sample>.microsat_output.json, written in the same folder.
+
+    Args:
+        combined_output (Path): The sample's CombinedVariantOutput file.
+        sum_jsd (str): MSI score read from it, checked against the JSON one.
+
+    Returns:
+        tuple[bool | None, str]: The validity, or None if it is not known, and
+            in that case the reason.
+
+    """
+    if not combined_output.name.endswith(COMBINED_SUFFIX):
+        return None, f"file name does not end with {COMBINED_SUFFIX}"
+    json_path = combined_output.with_name(
+        combined_output.name.removesuffix(COMBINED_SUFFIX) + MSI_JSON_SUFFIX)
+    if not json_path.exists():
+        return None, f"{json_path.name} not found"
+
+    try:
+        result = json.loads(json_path.read_text())
+        validity = {"true": True, "false": False}[
+            str(result["ResultIsValid"]).strip().lower()]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, f"{json_path.name} not readable"
+
+    score, json_score = to_number(sum_jsd), to_number(result.get("SumDistance"))
+    if score is not None:
+        # The two files may round the score differently
+        if json_score is None:
+            same_score = not validity
+        else:
+            same_score = abs(score - json_score) <= 0.001
+        if not same_score:
+            return None, f"{json_path.name} has a different MSI score"
+    return validity, ""
 
 
 def get_gis(input_file: str) -> dict:

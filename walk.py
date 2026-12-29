@@ -62,6 +62,8 @@ CLINV = config.get("Paths", "CLINV")
 PLOIDY = int(config.get("Cna", "PLOIDY"))
 SAMPLE_TYPE = (config.get("Sample_Type", "TYPE").strip().strip('"').strip("'").upper())
 THRESHOLD_MSI_LIQUID = float(config.get("MSI", "THRESHOLD_MSI_LIQUID"))
+MSI_NOT_EVALUABLE = "Not evaluable"
+MSI_UNCHECKED_LOG = "msi_not_checked.log"
 
 output_filtered = "snv_filtered"
 
@@ -2256,12 +2258,58 @@ def fill_from_file(
     return table_dict_patient
 
 
+def classify_msi(
+    combined_output: Path,
+    usable_sites: str,
+    msi_score: str,
+    msi_sites_thr: str,
+    msi_thr: str) -> tuple[str, str, str]:
+    """Return the MSI value and MSI_THR label of a sample.
+
+    A result that was analysed but is not valid is "Not evaluable"; "NA" means
+    that there is no MSI data. The value is "NA" in both cases, since MSI is a
+    numeric column in cBioPortal.
+
+    Args:
+        combined_output (Path): The sample's CombinedVariantOutput file.
+        usable_sites (str): Usable MSI sites (solid only).
+        msi_score (str): Percent of unstable sites (solid) or SUM_JSD (liquid).
+        msi_sites_thr (str): Threshold condition for MSI sites (solid only).
+        msi_thr (str): Threshold condition for MSI stability (solid only).
+
+    Returns:
+        tuple[str, str, str]: Value, label, and why the validity of a liquid
+            sample could not be checked ("" if it was, or if not needed).
+
+    """
+    score = tsv.to_number(msi_score)
+
+    if SAMPLE_TYPE == "LIQUID":
+        valid, reason = tsv.get_msi_validity(combined_output, msi_score)
+        if valid is False:
+            return "NA", MSI_NOT_EVALUABLE, ""
+        if score is None:
+            return "NA", "NA", ""
+        label = "Unstable" if score >= THRESHOLD_MSI_LIQUID else "Stable"
+        return msi_score, label, reason
+
+    sites = tsv.to_number(usable_sites)
+    if sites is None:
+        return "NA", "NA", ""
+    if not eval(str(sites) + msi_sites_thr):
+        return "NA", MSI_NOT_EVALUABLE, ""
+    if score is None:
+        return "NA", "NA", ""
+    return msi_score, "Stable" if eval(str(score) + msi_thr) else "Unstable", ""
+
+
 def fill_from_combined(
     combined_dict: dict[str, str],
     table_dict_patient: dict[str, list],
     msi_sites_thr: str,
     msi_thr: str,
-    tmb: dict[str, str]) -> dict[str, list]:
+    tmb: dict[str, str],
+    output_folder: str) -> dict[str, list]:
     """Extract MSI and TMB from combined output files and update clinical dict.
 
     Args:
@@ -2270,11 +2318,14 @@ def fill_from_combined(
         msi_sites_thr (str): Threshold condition for MSI sites (eval string).
         msi_thr (str): Threshold condition for MSI stability (eval string).
         tmb (dict): Map TMB categories to threshold conditions.
+        output_folder (str): Study folder, where the samples whose MSI
+            validity could not be checked are listed for the report.
 
     Returns:
         dict: Updated clinical data dictionary.
 
     """
+    msi_unchecked = []
     for k, v in combined_dict.items():
         try:
             tmv_msi = tsv.get_msi_tmb(Path(v), SAMPLE_TYPE)
@@ -2288,32 +2339,13 @@ def fill_from_combined(
             table_dict_patient[k].extend(["NA", "NA", "NA", "NA"])
             continue
 
-        if (
-            tmv_msi["MSI"][0][1] != "NA" and
-            eval("float(tmv_msi['MSI'][0][1])" + msi_sites_thr)):
-            table_dict_patient[k].append(tmv_msi["MSI"][1][1])
-        else:
-            table_dict_patient[k].append("NA")
-
-        table_dict_patient[k].append(tmv_msi["TMB_Total"])
-
-        if (tmv_msi["MSI"][1][1] != "NA" and table_dict_patient[k][-2] != "NA"):
-                msi_value = float(tmv_msi["MSI"][1][1])
-
-                if SAMPLE_TYPE == "LIQUID":
-                    if msi_value >= THRESHOLD_MSI_LIQUID:
-                        table_dict_patient[k].append("Unstable")
-                    else:
-                        table_dict_patient[k].append("Stable")
-
-                elif SAMPLE_TYPE == "SOLID":
-                    if eval(str(msi_value) + msi_thr):
-                        table_dict_patient[k].append("Stable")
-                    else:
-                        table_dict_patient[k].append("Unstable")
-
-        else:
-            table_dict_patient[k].append("NA")
+        msi_value, msi_label, unchecked = classify_msi(
+            Path(v), tmv_msi["MSI"][0][1], tmv_msi["MSI"][1][1],
+            msi_sites_thr, msi_thr)
+        if unchecked:
+            msi_unchecked.append(f"{k} ({unchecked})")
+        table_dict_patient[k].extend(
+            [msi_value, tmv_msi["TMB_Total"], msi_label])
 
         if tmv_msi["TMB_Total"] != "NA":
             found = False
@@ -2328,6 +2360,15 @@ def fill_from_combined(
                 table_dict_patient[k].append("Out of threshold ranges")
         else:
             table_dict_patient[k].append("NA")
+
+    # Read by write_report.build_warnings_section()
+    unchecked_log = Path(output_folder) / MSI_UNCHECKED_LOG
+    unchecked_log.unlink(missing_ok=True)
+    if msi_unchecked:
+        logger.warning(
+            f"MSI validity not checked for {len(msi_unchecked)} sample(s), "
+            f"value and label kept: {'; '.join(msi_unchecked)}")
+        unchecked_log.write_text("\n".join(msi_unchecked) + "\n")
 
     return table_dict_patient
 
@@ -3391,7 +3432,7 @@ def _walk_write_clinical_tables(ctx: WalkContext) -> None:
             ctx.input_folder, ctx.clin_file, isinputfile)
         new_table_dict_patient = fill_from_combined(
             combined_dict, table_dict_patient,
-            msi_sites_thr, msi_thr, tmb_thr)
+            msi_sites_thr, msi_thr, tmb_thr, ctx.output_folder)
     else:
         new_table_dict_patient = fill_from_file(
             table_dict_patient, file_input_sample, msi_thr, tmb_thr)
