@@ -216,6 +216,26 @@ def check_sift(row: pd.Series) -> bool:
     return any(output)
 
 
+def read_maf(path: str | Path) -> pd.DataFrame:
+    """Read a MAF file as strings, without the "#" lines at its top.
+
+    vcf2maf writes "#version 2.4" as first line. Reading it as part of the
+    table gives no error: pandas takes it as a header with one column.
+
+    Args:
+        path (str | Path): The MAF file.
+
+    Returns:
+        pd.DataFrame: The mutations.
+
+    """
+    with Path(path).open() as maf:
+        comments = 0
+        while maf.readline().startswith("#"):
+            comments += 1
+    return pd.read_csv(path, sep="\t", dtype=object, skiprows=comments)
+
+
 def write_csv_with_info(df: pd.DataFrame, file_path: str) -> None:
     """Write a pandas DataFrame to a CSV file with a custom version header.
 
@@ -386,10 +406,7 @@ def filter_main(input_path: str,folder: str,
         out_filter.mkdir(parents=True, exist_ok=True)
 
         for file in file_list:
-            try:
-                file_to_filter = pd.read_csv(file, sep="\t", dtype=object)
-            except Exception:
-                file_to_filter = pd.read_csv(file, sep="\t", dtype=object, skiprows=1)
+            file_to_filter = read_maf(file)
 
             if "i" in filters:
                 file_to_filter = file_to_filter[
