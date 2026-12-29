@@ -12,6 +12,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import Delete_functions  # noqa: E402
+import ExtractSamples_functions  # noqa: E402
 import walk  # noqa: E402
 
 GENES = ("EGFR", "ERBB2", "MYC")
@@ -19,11 +21,12 @@ DUP, DEL, REF = "<DUP>", "<DEL>", "."
 FOLD_CHANGE = {DUP: 5.0, DEL: 0.1, REF: 1.0}
 
 
-def cnv_vcf(sample, calls=None, broken=False, records=True):
+def cnv_vcf(sample, calls=None, broken=False, records=True, dragen=False):
     """Return a small CNV VCF; genes not in `calls` have no alteration."""
     calls = calls or {}
     lines = [
         "##fileformat=VCFv4.2",
+        *(['##DRAGENVersion=<ID=dragen,Version="SW: 0">'] if dragen else []),
         "\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER",
                    "INFO", "FORMAT", sample])]
     if records:
@@ -149,6 +152,56 @@ class DataCnaSamplesTest(unittest.TestCase):
         self.assertIsNotNone(cna)
         self.assertEqual(list(cna.columns), ["S1"])
         self.assertTrue((cna == 0).all().all())
+
+    def test_dragen_files_give_all_the_analysed_genes(self):
+        for cnvkit in (False, True):
+            with self.subTest(cnvkit=cnvkit):
+                cna = self.run_cna({
+                    "S1": cnv_vcf("S1", {"EGFR": DUP}, dragen=True),
+                    "S2": cnv_vcf("S2", dragen=True)}, cnvkit=cnvkit)
+                self.assertEqual(list(cna.index), sorted(GENES))
+                self.assertEqual(cna["S1"].tolist(), [2, 0, 0])
+                self.assertEqual(cna["S2"].tolist(), [0, 0, 0])
+
+
+class SubsetCnaTest(unittest.TestCase):
+    """Remove and extract, on a study where only S1 has alterations."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.output = Path(tmp.name) / "output"
+        self.output.mkdir()
+        self.study = Path(tmp.name) / "data_cna.txt"
+        self.study.write_text(
+            "Hugo_Symbol\tS1\tS2\tS3\nEGFR\t2\t0\t0\nMYC\t-2\t0\t0\n")
+
+    def subset(self, keep):
+        """Return data_cna.txt as left by remove and by extract."""
+        path = self.output / "data_cna.txt"
+        remove = [s for s in ("S1", "S2", "S3") if s not in keep]
+        for function, samples in (
+                (Delete_functions.delete_cna, remove),
+                (ExtractSamples_functions.extract_cna, keep)):
+            path.unlink(missing_ok=True)
+            function(self.study, samples, self.output)
+            yield (pd.read_csv(path, sep="\t", index_col=0)
+                   if path.exists() else None)
+
+    def test_samples_without_alterations_keep_their_columns(self):
+        for cna in self.subset(["S2", "S3"]):
+            self.assertEqual(list(cna.columns), ["S2", "S3"])
+            self.assertEqual(list(cna.index), ["EGFR", "MYC"])
+            self.assertTrue((cna == 0).all().all())
+
+    def test_values_are_unchanged(self):
+        for cna in self.subset(["S1", "S2"]):
+            self.assertEqual(cna["S1"].tolist(), [2, -2])
+            self.assertEqual(cna["S2"].tolist(), [0, 0])
+
+    def test_no_sample_with_cna_data_writes_no_file(self):
+        for cna in self.subset(["S4"]):
+            self.assertIsNone(cna)
 
 
 if __name__ == "__main__":
