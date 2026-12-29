@@ -747,6 +747,7 @@ ANNOTATIONS = &lt; ['string','string',...] &gt;</pre>
 study_name
 ├── case_lists
 │   ├── cases_cna.txt
+│   ├── cases_cnaseq.txt
 │   ├── cases_sequenced.txt
 │   └── cases_sv.txt
 ├── data_clinical_patient.txt
@@ -806,6 +807,7 @@ study_name
                 <img src="img/Report - Detailed Overview.png" style="width: 600px; max-width: 80%; height: auto;" alt="General Information Section">
             </div>
             <p>This section provides a breakdown of sample-level changes applied to cases_cna, cases_sequenced and cases_sv.</p>
+            <p>The case lists contain the samples analysed for each data type, also those without events; cases_cnaseq contains the samples in both cases_cna and cases_sequenced. A solid sample is in cases_sv if its Combined Variant Output has an RNA Sample ID. For liquid samples cases_sv contains only the samples with events.</p>
             <p>For each dataset, the report indicates:</p>
             <ul>
                 <li>Which samples were extracted or removed.</li>

@@ -224,6 +224,7 @@ def varan(
             if maf_path.exists() and analysis_type not in ["cnv", "fus", "tab"]:
                 logger.info("Concatenating mutation file")
                 concatenate_main(filters, output_folder, "maf", oncokb)
+                record_sequenced(varan_input, output_folder, filters, oncokb)
 
 
             ###########################################
@@ -703,7 +704,7 @@ if __name__ == "__main__":
             sys.exit(1)
         reconcile_sample_type(pipeline)
 
-        from concatenate import concatenate_main
+        from concatenate import concatenate_main, record_sequenced
         from Delete_script import delete_main
         from ExtractSamples_script import extract_main
         from filter_clinvar import filter_main

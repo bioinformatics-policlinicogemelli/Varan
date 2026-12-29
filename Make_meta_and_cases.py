@@ -27,8 +27,10 @@ from pathlib import Path
 from loguru import logger
 
 from config_loader import get_config
-from populate_case_lists import (populate_cases_cna, populate_cases_sequenced,
-                                 populate_cases_sv)
+from populate_case_lists import (ensure_sv_file, populate_cases_cna,
+                                 populate_cases_cnaseq,
+                                 populate_cases_sequenced, populate_cases_sv,
+                                 read_profiled)
 from ValidateFolder import remove_meta
 from versioning import extract_version_str
 
@@ -350,6 +352,7 @@ def meta_case_main(
     output_folder: str,
     old_study_info: list[str] | None = None,
     rename: str = "",
+    profiled: dict[str, list[str]] | None = None,
 ) -> None:
     """Generate all metadata files and case lists for a cancer study.
 
@@ -363,6 +366,10 @@ def meta_case_main(
         old_study_info: Optional list containing old study ID and name;
             if None or empty, uses config defaults.
         rename: Optional string to rename the study project.
+        profiled: Samples analysed per data type ("sequenced", "sv"), listed
+            in the case lists also without events. If None they are read from
+            the study folder, where they are written at creation;
+            update/extract/remove pass those of their source studies.
 
     Returns:
         None
@@ -420,6 +427,10 @@ def meta_case_main(
     # file exists yet to be orphaned.
     remove_meta(output_folder)
 
+    if profiled is None:
+        profiled = read_profiled(output_folder)
+    ensure_sv_file(output_folder, profiled.get("sv"))
+
     project_id = create_meta_study(
         cancer,
         project_name,
@@ -461,7 +472,8 @@ def meta_case_main(
     ########### CASE LIST FUNCTION ###########
 
     if (Path(output_folder) / "data_mutations_extended.txt").exists():
-        populate_cases_sequenced(project_id, output_folder, cases_list_dir, logger)
+        populate_cases_sequenced(project_id, output_folder, cases_list_dir, logger,
+                                 profiled.get("sequenced"))
     else:
         logger.warning("data_mutations_extended.txt file not found, "
         "not writing cases_sequenced.txt!")
@@ -472,9 +484,12 @@ def meta_case_main(
         logger.warning("data_cna.txt file not found, not writing cases_cna.txt!")
 
     if(Path(output_folder) / "data_sv.txt").exists():
-        populate_cases_sv(project_id, output_folder, cases_list_dir, logger)
+        populate_cases_sv(project_id, output_folder, cases_list_dir, logger,
+                          profiled.get("sv"))
     else:
         logger.warning("data_sv.txt file not found, not writing cases_sv.txt!")
+
+    populate_cases_cnaseq(project_id, cases_list_dir)
 
     check_cases(output_folder)
     logger.success("Make_meta_and_cases script completed!\n")
