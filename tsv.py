@@ -46,12 +46,13 @@ def get_msi_tmb(input_file: str, sample_type: str) -> dict:
     Returns
     -------
     dict
-        A dictionary containing the TMB total and MSI data.
+        A dictionary containing the TMB total, the size in megabases of the
+        coding region it was computed on, and MSI data.
         The MSI data is stored as a list of tuples. ctDNA files do not report
         the usable sites, which stay "NA": see get_msi_validity.
 
     """
-    data = {"TMB_Total": "NA", "MSI": []}
+    data = {"TMB_Total": "NA", "TMB_Region": "NA", "MSI": []}
     msi_dic = {"Usable_MSI": "NA", "Tot_MSI_unstable": "NA"}
         
     with input_file.open() as tsv_file:
@@ -63,6 +64,8 @@ def get_msi_tmb(input_file: str, sample_type: str) -> dict:
 
             if "Total TMB" in riga:
                 data["TMB_Total"] = campi[1]
+            if "Coding Region Size in Megabases" in riga:
+                data["TMB_Region"] = campi[1]
 
             if sample_type == "SOLID":
                 if "SUM_JSD" in riga:
