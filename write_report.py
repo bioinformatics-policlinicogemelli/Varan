@@ -38,6 +38,7 @@ import subprocess
 import pandas as pd
 
 import vep_tools
+import vcf_samples
 import versioning
 from filter_clinvar import check_bool
 from sample_ids import ID_DTYPES
@@ -429,6 +430,16 @@ def write_report_main(
                 alterations in the performed analysis: {ghosts}</p>
             </div>"""
         )
+
+    other_names = output_folder / vcf_samples.OTHER_NAME_LOG
+    if other_names.exists():
+        html_content += f"""
+            <div class="content">
+                <p><strong><span>&#9888;</span></strong>
+                These VCF files contain a sample name other than the SAMPLE_ID.
+                The data are under the SAMPLE_ID, check that the files are the
+                right ones: {"; ".join(other_names.read_text().splitlines())}</p>
+            </div>"""
 
     html_content += """</section>"""
 

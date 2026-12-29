@@ -38,6 +38,7 @@ from loguru import logger
 
 import clinvar_column
 import concatenate
+import vcf_samples
 from sample_ids import ID_DTYPES
 
 config = ConfigParser()
@@ -310,6 +311,7 @@ def filter_main(input_path: str,folder: str,
         maf_oncokb_path.mkdir(parents=True, exist_ok=True)
         extension = "_OncoAnnotated.maf"
         input_file = pd.read_csv(input_path, sep="\t", dtype=ID_DTYPES)
+        snv_samples = vcf_samples.read_snv_samples(output_folder)
 
         for f in file_list:
             if extension in f:
@@ -340,8 +342,12 @@ def filter_main(input_path: str,folder: str,
             # risk, and OncoKB's own canonical-transcript assignment can
             # itself drift over time independently of anything in Varan.
             if "ONCOTREE_CODE" in input_file.columns:
-                for _, row in input_file.iterrows():
-                    if str(row["SAMPLE_ID"]) in file_no:
+                sample_id = vcf_samples.sample_of_maf(file, snv_samples)
+                if sample_id is None:
+                    logger.warning(f"{file} is not of a sample of this run, "
+                                   "not used")
+                for _, row in input_file.drop_duplicates("SAMPLE_ID").iterrows():
+                    if str(row["SAMPLE_ID"]).strip() == sample_id:
                         oncotree_value = row["ONCOTREE_CODE"]
                         # `or` alone isn't enough: float('nan') is truthy in
                         # Python, so a missing per-sample ONCOTREE_CODE (NaN,

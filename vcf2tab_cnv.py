@@ -144,7 +144,8 @@ def extract_header_positions(header_line: str, sample: str) -> dict:
     }
 
 
-def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str) -> None:
+def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str,
+                 vcf_name: str | None = None) -> None:
     """Convert a VCF CNV file into a tab-delimited file with log2 fc values.
 
     Parameters
@@ -154,9 +155,11 @@ def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str) -> None
     table_file : str
         Path to the output table file.
     sample : str
-        Sample ID to extract from the VCF.
+        Sample ID, written in the table.
     mode : str
         File mode, "a" for append or "w" for write.
+    vcf_name : str, optional
+        Name of the sample in the VCF, if it is not the sample ID.
 
     Returns
     -------
@@ -171,7 +174,6 @@ def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str) -> None
         if mode != "a":
             table.write("ID\tchrom\tloc.start\tloc.end\tnum.mark\tseg.mean\n")
 
-        sample = sample.split(".")[0]
         header_positions = {}
 
         for line in vcf:
@@ -182,7 +184,7 @@ def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str) -> None
                 continue
 
             if line.startswith("#"):
-                header_positions = extract_header_positions(line, sample)
+                header_positions = extract_header_positions(line, vcf_name or sample)
                 continue
 
             fields = line.strip().split("\t")
@@ -268,7 +270,8 @@ def parse_fc_and_gene(
     return fc, gene
 
 
-def vcf_to_table_fc(sample_info_path: Path, vcf_file: str, table_file: str, sample: str, mode: str) -> None:
+def vcf_to_table_fc(sample_info_path: Path, vcf_file: str, table_file: str, sample: str, mode: str,
+                    vcf_name: str | None = None) -> None:
     """Convert VCF CNV to table format with FC, gene, discrete, and CNV adjusted/unadjusted values.
 
     Parameters
@@ -282,9 +285,11 @@ def vcf_to_table_fc(sample_info_path: Path, vcf_file: str, table_file: str, samp
     table_file : str
         Path to the output table file.
     sample : str
-        Sample ID to extract from the VCF.
+        Sample ID, written in the table.
     mode : str
         File mode, "a" for append or "w" for write.
+    vcf_name : str, optional
+        Name of the sample in the VCF, if it is not the sample ID.
 
     Returns
     -------
@@ -292,7 +297,6 @@ def vcf_to_table_fc(sample_info_path: Path, vcf_file: str, table_file: str, samp
     """
     table_path = Path(table_file)
     vcf_path = Path(vcf_file)
-    sample = sample.split(".")[0]
 
     tc_available = False
     sample_tc = None
@@ -316,7 +320,6 @@ def vcf_to_table_fc(sample_info_path: Path, vcf_file: str, table_file: str, samp
         logger.warning(
             f"Sample info file {sample_info_path} not found. Only unadjusted CN will be calculated."
         )
-    sample = sample.split(".")[0]
 
     mode = "a" if table_path.exists() else "w"
     with vcf_path.open() as vcf, table_path.open(mode) as table:
@@ -338,7 +341,7 @@ def vcf_to_table_fc(sample_info_path: Path, vcf_file: str, table_file: str, samp
                 qual_position = fields_names.index("QUAL")
                 alt_position = fields_names.index("ALT")
                 format_position = fields_names.index("FORMAT")
-                sample_position = fields_names.index(sample)
+                sample_position = fields_names.index(vcf_name or sample)
                 continue
 
             fields = line.strip().split("\t")
