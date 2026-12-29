@@ -358,7 +358,8 @@ THRESHOLD_TMB = &lt; {'string':'string', 'string':'string', ...} &gt;</pre>
             <p>Here MSI thresholds for sites and values can be specified.</p>
             <pre>[MSI]
 THRESHOLD_SITES = &lt; string &gt;
-THRESHOLD_MSI = &lt; string &gt;</pre>
+THRESHOLD_MSI = &lt; string &gt;
+THRESHOLD_MSI_LIQUID = &lt; float &gt;</pre>
 
             ⚠️ THRESHOLD_SITES value will be used only if MSI information is extracted from Combined Variant Output files. If MSI is directly reported as a value inside the input tsv, only THRESHOLD_MSI will be applied.<br>
 
@@ -366,7 +367,9 @@ THRESHOLD_MSI = &lt; string &gt;</pre>
 
             ⚠️ Results that are not valid have MSI = NA and MSI_THR = "Not evaluable". NA in both columns means that there is no MSI data.<br>
 
-            ⚠️ Both THRESHOLD_SITES and THRESHOLD_MSI can be populated with &lt; / &gt; / &lt;= / &gt;= val (i.e., THRESHOLD_MSI = &lt;20).
+            ⚠️ Both THRESHOLD_SITES and THRESHOLD_MSI can be populated with &lt; / &gt; / &lt;= / &gt;= val (i.e., THRESHOLD_MSI = &lt;20).<br>
+
+            ⚠️ THRESHOLD_MSI_LIQUID is required for liquid samples and not used for solid ones. It is a number without &lt; or &gt;: if the SUM_JSD of the Combined Variant Output is above it, the sample is "Unstable". The template has 0.08, Illumina's cut-off for TSO500 ctDNA; with any other value a warning is written in the log.
 
             <h6>FUSION</h6>
             <p>Here Fusions thresholds can be specified.</p>

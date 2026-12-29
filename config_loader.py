@@ -39,9 +39,13 @@ calling `get_config()` directly inside each function for extra safety.
 
 from __future__ import annotations
 
+import math
 from configparser import ConfigParser
 
 from conf_path import conf_path
+
+# Illumina's MSI-H cut-off for DRAGEN TSO500 ctDNA: SumJSD > 0.08
+MSI_LIQUID_CUTOFF = 0.08
 
 # None means conf_path(): VARAN_CONF if set, else the conf.ini next to the code.
 _config_path: str | None = None
@@ -91,3 +95,37 @@ def get_config() -> ConfigParser:
                 "no configuration loaded. Use --config <path> to point at "
                 "the right file if this wasn't expected.")
     return _config
+
+
+def get_msi_liquid_threshold() -> float:
+    """Return [MSI] THRESHOLD_MSI_LIQUID, needed for liquid samples only.
+
+    Returns:
+        float: SUM_JSD above which a liquid sample is "Unstable".
+
+    Raises:
+        ValueError: If the option is missing, empty or not a number.
+
+    """
+    value = get_config().get("MSI", "THRESHOLD_MSI_LIQUID", fallback="").strip()
+    try:
+        threshold = float(value)
+    except ValueError:
+        threshold = math.nan
+    if not math.isfinite(threshold):
+        msg = (
+            "conf.ini needs a number in THRESHOLD_MSI_LIQUID under [MSI] for "
+            f"liquid samples (found: '{value}'). Illumina's cut-off for "
+            f"TSO500 ctDNA is {MSI_LIQUID_CUTOFF}.")
+        raise ValueError(msg)
+    return threshold
+
+
+def msi_liquid_threshold_warning(threshold: float) -> str:
+    """Return a warning if the threshold is not Illumina's one, else ""."""
+    if threshold == MSI_LIQUID_CUTOFF:
+        return ""
+    return (
+        f"THRESHOLD_MSI_LIQUID is {threshold}, not Illumina's cut-off for "
+        f"TSO500 ctDNA ({MSI_LIQUID_CUTOFF}). The configured value is used: "
+        "check that it is intended.")

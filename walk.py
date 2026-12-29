@@ -47,7 +47,11 @@ import tsv
 import vcf2tab_cnv
 import vcf_filter
 import vep_tools
-from config_loader import get_config
+from config_loader import (
+    get_config,
+    get_msi_liquid_threshold,
+    msi_liquid_threshold_warning,
+)
 from filter_clinvar import check_bool, filter_oncokb
 from versioning import get_newest_version, get_version_list
 from sample_ids import ID_DTYPES
@@ -61,7 +65,6 @@ VEP_DATA = config.get("Paths", "VEP_DATA")
 CLINV = config.get("Paths", "CLINV")
 PLOIDY = int(config.get("Cna", "PLOIDY"))
 SAMPLE_TYPE = (config.get("Sample_Type", "TYPE").strip().strip('"').strip("'").upper())
-THRESHOLD_MSI_LIQUID = float(config.get("MSI", "THRESHOLD_MSI_LIQUID"))
 NOT_EVALUABLE = "Not evaluable"
 MSI_UNCHECKED_LOG = "msi_not_checked.log"
 
@@ -2290,7 +2293,7 @@ def classify_msi(
             return "NA", NOT_EVALUABLE, ""
         if score is None:
             return "NA", "NA", ""
-        label = "Unstable" if score >= THRESHOLD_MSI_LIQUID else "Stable"
+        label = "Unstable" if score > get_msi_liquid_threshold() else "Stable"
         return msi_score, label, reason
 
     sites = tsv.to_number(usable_sites)
@@ -2494,6 +2497,11 @@ def validate_input(
 
     if SAMPLE_TYPE not in {"SOLID", "LIQUID"}:
         raise ValueError('Please select a sample type between "Solid" and "Liquid" in conf.ini.')
+
+    if SAMPLE_TYPE == "LIQUID":
+        warning = msi_liquid_threshold_warning(get_msi_liquid_threshold())
+        if warning:
+            logger.warning(warning)
 
     if (vcf_type is None or "snv" in vcf_type) and (not VEP_PATH or not VEP_DATA):
         msg = "VEP_PATH and/or VEP_DATA field in conf.ini is empty!"

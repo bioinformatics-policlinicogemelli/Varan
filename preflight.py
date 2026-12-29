@@ -47,7 +47,11 @@ import pandas as pd
 from loguru import logger
 
 import oncokb_token
-from config_loader import get_config
+from config_loader import (
+    get_config,
+    get_msi_liquid_threshold,
+    msi_liquid_threshold_warning,
+)
 from filter_clinvar import check_bool
 from vendor_adapters import ADAPTERS
 from vendor_adapters.common import SAMPLE_TSV_COLUMNS, load_oncotree_dict
@@ -172,6 +176,19 @@ def _check_oncokb_config(
                 f"-f o/-k was given but conf.ini is missing '{key}' under "
                 f"[{section}] (an old conf.ini predating the SNV/CNV/FUSION "
                 "OncoKB filter split would trigger this)")
+
+
+def _check_msi_liquid_threshold(issues: Issues, config) -> None:
+    sample_type = config.get("Sample_Type", "TYPE", fallback="")
+    if sample_type.strip().strip('"').strip("'").upper() != "LIQUID":
+        return
+    try:
+        warning = msi_liquid_threshold_warning(get_msi_liquid_threshold())
+    except ValueError as err:
+        _fail(issues, str(err))
+        return
+    if warning:
+        _warn(issues, warning)
 
 
 def _check_header_config(issues: Issues, config) -> None:
@@ -641,6 +658,7 @@ def run_preflight_checks(
 
     _check_conf_paths(issues, config, sigma)
     _check_oncokb_config(issues, config, oncokb, filters, analysis_type)
+    _check_msi_liquid_threshold(issues, config)
     _check_header_config(issues, config)
     _check_output_folder(issues, output_folder, overwrite_output, resume)
 
