@@ -47,6 +47,7 @@ from Delete_functions import (
 from filter_clinvar import check_bool
 from log_utils import attach_file_log_sink
 from Make_meta_and_cases import meta_case_main
+from populate_case_lists import profiled_from_case_lists
 from ValidateFolder import (
     copy_maf,
     validate_output,
@@ -150,7 +151,8 @@ def delete_main(oldpath: str, removepath: str, output: str,
         study_info.append(oldpath)
         study_info.append(no_out)
 
-        meta_case_main(cancer, output, study_info, study_id)
+        meta_case_main(cancer, output, study_info, study_id,
+                       profiled_from_case_lists([oldpath]))
 
         stage = "Copying MAF files"
         zip_maf = check_bool(config.get("Zip", "ZIP_MAF"))

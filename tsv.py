@@ -263,6 +263,31 @@ def get_fusions(input_file: str) -> list[dict[str, str]]:
         return fusions
 
 
+def is_rna_analysed(input_file: Path) -> bool:
+    """Return whether fusions and splice variants were searched in a sample.
+
+    A solid sample without RNA has no RNA Sample ID in its
+    CombinedVariantOutput. The [Fusions] and [Splice Variants] sections cannot
+    tell it: they are "NA" also when the RNA was analysed and nothing was found.
+
+    Args:
+        input_file (Path): The sample's CombinedVariantOutput file.
+
+    Returns:
+        bool: False also if the file is missing or its fusions not readable.
+
+    """
+    try:
+        lines = input_file.read_text().splitlines()
+        get_fusions(input_file)
+    except (OSError, ValueError, IndexError):
+        return False
+    rna_id = next(
+        (line.split("\t")[1].strip() for line in lines
+         if line.startswith("RNA Sample ID\t")), "")
+    return rna_id not in ("", "NA") and any("[Fusions]" in line for line in lines)
+
+
 def get_splice_variants(input_file: str) -> list[dict[str, str]]:
     """Extract splice variant events from a CombinedVariantOutput file.
 

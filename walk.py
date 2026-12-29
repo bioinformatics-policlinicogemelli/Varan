@@ -54,6 +54,7 @@ from config_loader import (
 )
 from filter_clinvar import check_bool, filter_oncokb
 from versioning import get_newest_version, get_version_list
+from populate_case_lists import write_profiled
 from sample_ids import ID_DTYPES
 
 config = get_config()
@@ -3295,6 +3296,13 @@ def _walk_process_fusion(ctx: WalkContext) -> None:
         combined_dict = get_combined_variant_output_from_folder(
             ctx.input_folder, ctx.clin_file, isinputfile)
         fill_fusion_from_combined(fusion_table_file, combined_dict, thr_fus)
+        if SAMPLE_TYPE == "SOLID":
+            # Not for liquid samples: their [DNA Fusions] are not read yet, so
+            # we cannot say that they have none.
+            write_profiled(
+                ctx.output_folder, "sv",
+                [k for k, v in combined_dict.items()
+                 if tsv.is_rna_analysed(Path(v))])
 
     elif fusion_folder.exists() and any(fusion_folder.iterdir()):
         fusion_files = [f for f in fusion_folder.iterdir() if f.suffix == ".tsv"]
