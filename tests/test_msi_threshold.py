@@ -15,6 +15,8 @@ sys.path.insert(0, str(REPO))
 # The repository has no conf.ini, and walk reads its settings when imported
 os.environ["VARAN_CONF"] = str(Path(__file__).resolve().parent / "conf_test.ini")
 
+import pandas as pd  # noqa: E402
+
 import config_loader  # noqa: E402
 import preflight  # noqa: E402
 import walk  # noqa: E402
@@ -72,6 +74,28 @@ class MsiLiquidThresholdTest(unittest.TestCase):
                     Path(tmp) / "S1_CombinedVariantOutput.tsv", "NA", score,
                     ">=40", "<20")
                 self.assertEqual(result[:2], (score, label))
+
+    def test_value_in_sample_tsv(self):
+        table = pd.DataFrame(
+            [("S1", "0.080", ""), ("S2", "0.081", ""), ("S3", "0.5", "Stable"),
+             ("S4", "", "Unstable"), ("S5", "", "")],
+            columns=["SAMPLE_ID", "MSI", "MSI_THR"]).assign(TMB="", TMB_THR="")
+
+        def labels(pipeline):
+            config = self.conf("0.08")
+            config.read_dict({"Vendor": {"PIPELINE": pipeline}})
+            with mock.patch.object(walk, "config", config):
+                result = walk.fill_from_file(
+                    {s: [] for s in table["SAMPLE_ID"]}, table, "<20", {})
+            self.assertEqual([r[0] for r in result.values()], list(table["MSI"]))
+            return [r[2] for r in result.values()]
+
+        self.assertEqual(
+            labels("illumina_liquid"),
+            ["Stable", "Unstable", "Stable", "Unstable", "NA"])
+        for other in ("illumina_solid", "guardant", ""):
+            self.assertEqual(
+                labels(other), ["Stable", "Stable", "Stable", "Unstable", "NA"])
 
 
 if __name__ == "__main__":

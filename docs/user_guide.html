@@ -361,7 +361,7 @@ THRESHOLD_SITES = &lt; string &gt;
 THRESHOLD_MSI = &lt; string &gt;
 THRESHOLD_MSI_LIQUID = &lt; float &gt;</pre>
 
-            ⚠️ THRESHOLD_SITES value will be used only if MSI information is extracted from Combined Variant Output files. If MSI is directly reported as a value inside the input tsv, only THRESHOLD_MSI will be applied.<br>
+            ⚠️ THRESHOLD_SITES value will be used only if MSI information is extracted from Combined Variant Output files. If MSI is directly reported as a value inside the input tsv, only THRESHOLD_MSI will be applied (THRESHOLD_MSI_LIQUID if PIPELINE is illumina_liquid: the value must be the SUM_JSD). If MSI_THR is also filled in, both are kept as they are.<br>
 
             ⚠️ THRESHOLD_SITES is used for solid samples only. For liquid samples, whose Combined Variant Output does not report the number of sites, the result is valid if ResultIsValid is true in the file &lt;sample&gt;.microsat_output.json, searched in the same folder. If this file is missing the MSI value is kept and a warning is written in the log and in the report.<br>
 

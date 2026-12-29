@@ -2224,6 +2224,7 @@ def fill_from_file(
         file_input_clinical (pd.DataFrame): Clinical input with SAMPLE_ID,
             MSI, TMB and, if present, MSI_THR/TMB_THR.
         msi_thr (str): Threshold condition string for MSI (used with eval).
+            Not used for illumina_liquid, see liquid_msi_label().
         tmb_thr (dict): Map of TMB categories to threshold conditions.
 
     Returns:
@@ -2233,7 +2234,13 @@ def fill_from_file(
     has_msi_thr_col = "MSI_THR" in file_input_clinical.columns
     has_tmb_thr_col = "TMB_THR" in file_input_clinical.columns
 
+    # Only for this pipeline is a value typed in sample.tsv known to be a SUM_JSD
+    illumina_liquid = config.get(
+        "Vendor", "PIPELINE", fallback="").strip() == "illumina_liquid"
+
     def compute_msi(m: object) -> str:
+        if illumina_liquid:
+            return liquid_msi_label(float(m))
         return "Stable" if eval("float(m)" + msi_thr) else "Unstable"
 
     def compute_tmb(t: object) -> str:
@@ -2259,6 +2266,11 @@ def fill_from_file(
             _resolve_biomarker_threshold(k, "TMB", t, tmb_thr_given, compute_tmb))
 
     return table_dict_patient
+
+
+def liquid_msi_label(sum_jsd: float) -> str:
+    """Return the MSI_THR label of an Illumina liquid sample."""
+    return "Unstable" if sum_jsd > get_msi_liquid_threshold() else "Stable"
 
 
 def classify_msi(
@@ -2293,8 +2305,7 @@ def classify_msi(
             return "NA", NOT_EVALUABLE, ""
         if score is None:
             return "NA", "NA", ""
-        label = "Unstable" if score > get_msi_liquid_threshold() else "Stable"
-        return msi_score, label, reason
+        return msi_score, liquid_msi_label(score), reason
 
     sites = tsv.to_number(usable_sites)
     if sites is None:
