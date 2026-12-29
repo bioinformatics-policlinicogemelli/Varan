@@ -430,7 +430,7 @@ def filter_main(input_path: str,folder: str,
                             "-i", str(f), "-o", str(file_path),
                             "-t", cancer_onco.upper(),
                             "-q", "Genomic_Change"],
-                            f"{file} (MAF)", output_folder)
+                            f"sample {sample_id} (MAF)", output_folder)
             else:
                 oncokb_runner.run_annotator([
                     sys.executable, code_path("oncokb_run.py"),
