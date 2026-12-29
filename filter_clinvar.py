@@ -29,14 +29,17 @@ import configparser
 import os
 import shutil
 import sys
+from conf_path import code_path
 from pathlib import Path
 
 import pandas as pd
 from loguru import logger
 
+import clinvar_column
 import concatenate
 import oncokb_runner
 from config_loader import get_config
+from sample_ids import ID_DTYPES
 
 config = get_config()
 
@@ -154,27 +157,51 @@ def filter_vaf_exclude_bands(
     return df[~in_any_band.fillna(False)]
 
 
-def check_clin_sig(row: pd.Series) -> bool:
-    """Check clinical significance annotations in the 'CLIN_SIG' field.
+def clin_sig_column(columns: pd.Index) -> str | None:
+    """Return the column the CLIN_SIG filter applies to.
 
-    This function is used as a row-wise filter to identify variants with
-    at least one non-accepted clinical significance annotation.
+    ClinVar's germline classification from the ClinVar file in conf.ini
+    (e.g. ClinVar_CLNSIG) when the MAF has it, otherwise CLIN_SIG from the
+    VEP cache (MAFs annotated without CLINV) - see clinvar_column.
 
     Args:
-        row (pd.Series): A row of a pandas DataFrame containing a 'CLIN_SIG'
-                        column, with comma-separated clinical significance
-                        annotations (e.g., "benign,likely_benign").
+        columns (pd.Index): The MAF columns.
 
     Returns:
-        bool: True if at least one annotation in 'CLIN_SIG' is NOT in
-              the allowed list from the config ('CLIN_SIG' field under
-              [Filters]); False otherwise.
+        str or None: The column, or None if the MAF has neither.
 
     """
-    clin_sig = ast.literal_eval(config.get("Filters", "CLIN_SIG"))
+    clnsig = clinvar_column.clnsig_column(config.get("Paths", "CLINV",
+                                                     fallback=""))
+    if clnsig and clnsig in columns:
+        return clnsig
+    if clinvar_column.CACHE_COLUMN in columns:
+        return clinvar_column.CACHE_COLUMN
+    return None
+
+
+def check_clin_sig(row: pd.Series, column: str = "CLIN_SIG") -> bool:
+    """Check the clinical significance annotations of a variant.
+
+    This function is used as a row-wise filter: a variant is removed only
+    if all its annotations are in the CLIN_SIG list under [Filters].
+
+    Args:
+        row (pd.Series): A row of a pandas DataFrame.
+        column (str): The column with comma-separated clinical significance
+                      annotations, from clin_sig_column().
+
+    Returns:
+        bool: True if at least one annotation is NOT in the CLIN_SIG list
+              under [Filters] (the variant is kept); False otherwise.
+
+    """
+    # Case-insensitive: "benign" in the VEP cache, "Benign" in ClinVar.
+    clin_sig = {s.lower() for s in ast.literal_eval(
+        config.get("Filters", "CLIN_SIG"))}
     output = []
-    for _e in str(row["CLIN_SIG"]).split(","):
-        if _e not in clin_sig:
+    for _e in str(row[column]).replace("|", ",").split(","):
+        if _e.strip().lower() not in clin_sig:
             output.append(True)
         else:
             output.append(False)
@@ -349,7 +376,7 @@ def filter_main(input_path: str,folder: str,
     if oncokb:
         maf_oncokb_path.mkdir(parents=True, exist_ok=True)
         extension = "_OncoAnnotated.maf"
-        input_file = pd.read_csv(input_path, sep="\t", dtype={"SAMPLE_ID": str})
+        input_file = pd.read_csv(input_path, sep="\t", dtype=ID_DTYPES)
 
         for f in file_list:
             if extension in f:
@@ -392,19 +419,19 @@ def filter_main(input_path: str,folder: str,
                             if pd.notna(oncotree_value) and oncotree_value
                             else cancer)
                         oncokb_runner.run_annotator([
-                            sys.executable, "oncokb-annotator/MafAnnotator.py",
+                            sys.executable, code_path("oncokb_run.py"),
+                            code_path("oncokb-annotator", "MafAnnotator.py"),
                             "-i", str(f), "-o", str(file_path),
                             "-t", cancer_onco.upper(),
-                            "-q", "Genomic_Change",
-                            "-b", config.get("OncoKB", "ONCOKB")],
+                            "-q", "Genomic_Change"],
                             f"{file} (MAF)", output_folder)
             else:
                 oncokb_runner.run_annotator([
-                    sys.executable, "oncokb-annotator/MafAnnotator.py",
+                    sys.executable, code_path("oncokb_run.py"),
+                    code_path("oncokb-annotator", "MafAnnotator.py"),
                     "-i", str(f), "-o", str(file_path),
                     "-t", cancer.upper(),
-                    "-q", "Genomic_Change",
-                    "-b", config.get("OncoKB", "ONCOKB")],
+                    "-q", "Genomic_Change"],
                     f"{file} (MAF)", output_folder)
 
         file_list = concatenate.get_files_by_ext(maf_oncokb_path, "maf")
@@ -515,8 +542,16 @@ def filter_main(input_path: str,folder: str,
                             file_to_filter, na_file_to_filter], ignore_index=True)
 
             if "c" in filters:
-                file_to_filter = file_to_filter[
-                    file_to_filter.apply(check_clin_sig,axis=1)]
+                clin_col = clin_sig_column(file_to_filter.columns)
+                if clin_col is None:
+                    logger.warning(f"{Path(file).name}: no ClinVar column, "
+                    "CLIN_SIG filter not applied.")
+                else:
+                    if clin_col == clinvar_column.CACHE_COLUMN:
+                        logger.info(f"{Path(file).name}: CLIN_SIG filter on "
+                        "the VEP cache ClinVar (CLINV not used).")
+                    file_to_filter = file_to_filter[file_to_filter.apply(
+                        check_clin_sig, axis=1, column=clin_col)]
 
             if "q" in filters:
                 file_to_filter = file_to_filter[

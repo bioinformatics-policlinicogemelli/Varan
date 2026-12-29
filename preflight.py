@@ -46,6 +46,7 @@ from typing import Optional, Sequence
 import pandas as pd
 from loguru import logger
 
+import oncokb_token
 from config_loader import get_config
 from filter_clinvar import check_bool
 from vendor_adapters import ADAPTERS
@@ -149,10 +150,11 @@ def _check_conf_paths(issues: Issues, config, sigma: bool) -> None:
 def _check_oncokb_config(
     issues: Issues, config, oncokb: bool, filters: str,
     analysis_type: Optional[str]) -> None:
-    if oncokb and config.get("OncoKB", "ONCOKB", fallback="").strip() == "":
+    if oncokb and not oncokb_token.get_token():
         _fail(
             issues,
-            "-k/--oncokb was given but conf.ini's [OncoKB] ONCOKB is empty")
+            f"-k/--oncokb was given but the {oncokb_token.TOKEN_ENV} "
+            "environment variable is not set")
 
     if not (oncokb and "o" in filters):
         return

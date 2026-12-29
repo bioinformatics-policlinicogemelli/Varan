@@ -30,6 +30,7 @@ import string
 import subprocess
 import sys
 import zipfile
+from conf_path import code_path
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,15 +38,19 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
+import clinvar_column
 import oncokb_runner
+import oncokb_token
 import sigma_runner
-import vep_tools
+import sv_columns
 import tsv
 import vcf2tab_cnv
 import vcf_filter
+import vep_tools
 from config_loader import get_config
 from filter_clinvar import check_bool, filter_oncokb
 from versioning import get_newest_version, get_version_list
+from sample_ids import ID_DTYPES
 
 config = get_config()
 
@@ -165,6 +170,49 @@ def get_sample_id_from_cnv(cnv_vcf: str) -> str:
 
 
 
+def has_valid_tc(tc_val: object) -> bool:
+    """Tell whether a TC (tumor cellularity) value can be used as a number."""
+    try:
+        int(tc_val)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+def build_cna_matrix(calls: pd.DataFrame,
+                     samples: set[str],
+                     genes: pd.Series) -> pd.DataFrame:
+    """Build the gene x sample matrix written to data_cna.txt.
+
+    cBioPortal considers a sample profiled for CNA only if it has a column in
+    data_cna.txt. Every analysed sample must therefore have one, also when it
+    has no call: 0 means "analysed, no alteration", while a missing column
+    means "not analysed" and takes the sample out of the CNA frequencies.
+
+    Args:
+        calls (pd.DataFrame): One row per call, with Hugo_Symbol,
+            Tumor_Sample_Barcode and Copy_Number_Alteration.
+        samples (set[str]): Analysed samples; each one gets a column.
+        genes (pd.Series): Analysed genes, used as rows only when there is no
+            call at all, since a matrix without rows would hold no sample.
+
+    Returns:
+        pd.DataFrame: Matrix with genes as rows and samples as columns.
+
+    """
+    columns = pd.Index(sorted(samples), name="Tumor_Sample_Barcode")
+    if calls.empty:
+        rows = pd.Index(sorted(genes.dropna().unique()), name="Hugo_Symbol")
+        return pd.DataFrame(0, index=rows, columns=columns)
+
+    matrix = calls.pivot_table(
+        index="Hugo_Symbol",
+        columns="Tumor_Sample_Barcode",
+        values="Copy_Number_Alteration",
+        fill_value=0)
+    return matrix.reindex(columns=columns, fill_value=0)
+
+
 def cnv_type_from_folder(input_path: str,
                          cnv_vcf_files: list,
                          output_folder: str,
@@ -202,6 +250,9 @@ def cnv_type_from_folder(input_path: str,
     """
     counter = 0
     sid_path = {}
+    # Samples whose CNV file was read to the end. sid_path cannot tell: a
+    # sample is added to it before its file is read.
+    read_samples = set()
 
     # vcf_to_table()/vcf_to_table_fc() append to these two files whenever
     # they already exist on disk (that's how they accumulate rows across
@@ -252,9 +303,21 @@ def cnv_type_from_folder(input_path: str,
                     sid_path[sample_id], Path(
                         output_folder) / "data_cna_hg19.seg.fc.txt",
                     sample_id, "w")
+                # Same shortening vcf_to_table_fc() applies to the ID column
+                read_samples.add(sample_id.split(".")[0])
 
-        except Exception:
-            logger.warning(f"Error while reading {case_folder}")
+        except Exception as err:
+            # The bare "Error while reading X" below used to be the ONLY
+            # trace of what went wrong - swallowing the actual exception
+            # made it impossible to tell, from the log alone, why a given
+            # sample ended up in noParsed_cnv.log (e.g. distinguishing a
+            # malformed VCF from a missing SEGID/gene annotation from a
+            # sample.tsv lookup failure). Logging it explicitly here is
+            # diagnostic-only - behavior (skip this sample, keep going) is
+            # unchanged.
+            logger.warning(
+                f"Error while reading {case_folder}: "
+                f"{type(err).__name__}: {err}")
             with (Path(output_folder) / "noParsed_cnv.log").open("a") as log_noparsed:
                 log_noparsed.write("[WARNING] " + case_folder + "\n")
 
@@ -286,23 +349,34 @@ def cnv_type_from_folder(input_path: str,
     if segfc_path.exists():
         logger.info("Writing data_cna_hg19.seg.fc.txt succefully completed!")
 
-    ############################
-    ### MANAGE DISCRETE TABLE ##
-    ############################
+        ############################
+        ### MANAGE DISCRETE TABLE ##
+        ############################
 
         logger.info("Starting CNA evaluation (this step could take a while)...")
 
         df_table = pd.read_csv(
-            Path(output_folder) / "data_cna_hg19.seg.fc.txt", 
-            sep="\t", 
-            header=0,
-            dtype={"ID": str}
-        )
+            Path(output_folder) / "data_cna_hg19.seg.fc.txt", sep="\t", header=0, dtype=ID_DTYPES)
 
         df_table=df_table.rename(columns={
             "discrete":"Copy_Number_Alteration",
             "ID":"Tumor_Sample_Barcode",
             "gene":"Hugo_Symbol"})
+
+        # A file that failed halfway may have left some rows in the table:
+        # its sample was not analysed, so it must not reach data_cna.txt.
+        df_table = df_table[df_table["Tumor_Sample_Barcode"].isin(read_samples)]
+        analysed_samples = set(df_table["Tumor_Sample_Barcode"])
+        no_records = sorted(read_samples - analysed_samples)
+        if no_records:
+            logger.warning(
+                "No usable record in the CNV file of these samples, left out "
+                f"of data_cna.txt as not analysed: {no_records}")
+        if not analysed_samples:
+            logger.warning("No sample with usable CNV data: data_cna.txt is "
+                           "not written.")
+            return sid_path
+
         df_table_filt = df_table[
             df_table["Copy_Number_Alteration"].isin([-2,2])]
 
@@ -315,11 +389,9 @@ def cnv_type_from_folder(input_path: str,
 
             if not Path(input_path).is_file():
                 input_file = pd.read_csv(
-                    Path(input_path) / "sample.tsv", sep="\t",
-                    dtype={"SAMPLE_ID": str})
+                    Path(input_path) / "sample.tsv", sep="\t", dtype=ID_DTYPES)
             else:
-                input_file = pd.read_csv(input_path, sep="\t",
-                                          dtype={"SAMPLE_ID": str})
+                input_file = pd.read_csv(input_path, sep="\t", dtype=ID_DTYPES)
 
             if "TC" not in input_file.columns:
                 input_file["TC"] = np.nan
@@ -335,6 +407,24 @@ def cnv_type_from_folder(input_path: str,
 
             input_file["Tumor_Sample_Barcode"] = input_file["SAMPLE_ID"]
 
+            # The thresholds of this algorithm depend on TC: without it a
+            # sample cannot be classified, which is not the same as having no
+            # alteration, so it gets no column instead of a column of 0.
+            with_tc = set(input_file.loc[
+                input_file["TC"].map(has_valid_tc), "Tumor_Sample_Barcode"])
+            without_tc = sorted(analysed_samples - with_tc)
+            analysed_samples &= with_tc
+            if not analysed_samples:
+                logger.warning("TC column is empty or contains only NaNs! "
+                               "This column is required when CNVKIT_algorithm = True!")
+                return sid_path
+            if without_tc:
+                logger.warning(
+                    "Missing or invalid TC, samples left out of data_cna.txt "
+                    f"as not evaluable: {without_tc}")
+            df_table_filt = df_table_filt[
+                df_table_filt["Tumor_Sample_Barcode"].isin(analysed_samples)]
+
             annotate = df_table_filt[[
                 "Tumor_Sample_Barcode", "Hugo_Symbol",
                 "FC", "Copy_Number_Alteration"]].merge(
@@ -348,14 +438,23 @@ def cnv_type_from_folder(input_path: str,
             temppath = intermediate_dir / "00_temp_cna_toannotate.txt"
             annotate.to_csv(temppath, index=False, sep="\t")
 
+            # No sample has an amplification or deletion call: nothing to
+            # annotate or to classify (-k would crash on pd.concat([])).
+            if df_table_filt.empty:
+                logger.info("No CNV called as amplification or deletion in any "
+                            "sample: data_cna.txt is written with 0 only.")
+                build_cna_matrix(
+                    df_table_filt, analysed_samples, df_table["Hugo_Symbol"],
+                    ).to_csv(Path(output_folder) / "data_cna.txt",
+                             index=True, sep="\t")
+                return sid_path
+
             if oncokb:
 
                 out_can_ann=intermediate_dir / "01_CNV_ann"
                 out_can_ann.mkdir(exist_ok=True)
 
-                oncokb_key = config.get("OncoKB", "ONCOKB")
-
-                temppath_df=pd.read_csv(temppath, sep="\t")
+                temppath_df=pd.read_csv(temppath, sep="\t", dtype=ID_DTYPES)
                 
                 df_all=pd.DataFrame()
                 for sample_df in temppath_df["Tumor_Sample_Barcode"].unique():
@@ -367,13 +466,12 @@ def cnv_type_from_folder(input_path: str,
                     df_path=intermediate_dir / "tmp_ann.txt"
                     df_tmp.to_csv(df_path, sep="\t", index=False)
 
-
                     cmd = [
-                        sys.executable, "./oncokb-annotator/CnaAnnotator.py",
+                        sys.executable, code_path("oncokb_run.py"),
+                        code_path("oncokb-annotator", "CnaAnnotator.py"),
                         "-i", str(df_path),
                         "-o", str(out),
                         "-f", "individual",
-                        "-b", oncokb_key,
                         "-t", df_tmp["ONCOTREE_CODE"].unique()[0],
                         "-z"
                         ]
@@ -393,7 +491,7 @@ def cnv_type_from_folder(input_path: str,
                         "consistently with the no-CNVKIT_algorithm path.")
                     return sid_path
                 merged_df = pd.concat(
-                    [pd.read_csv(f, sep="\t") for f in all_ann_files],
+                    [pd.read_csv(f, sep="\t", dtype=ID_DTYPES) for f in all_ann_files],
                     ignore_index=True
                 )
                 out = intermediate_dir / "02_CNV_annotated_merged.txt"
@@ -401,36 +499,22 @@ def cnv_type_from_folder(input_path: str,
 
                 name = "03_annotated_oncokb_CNA_ndiscrete.txt"
                 cna = pd.read_csv(out, sep="\t",
-                                  dtype={"Copy_Number_Alteration":int})
+                                  dtype={**ID_DTYPES, "Copy_Number_Alteration": int})
                 if "o" in filters:
                     cna = filter_oncokb(cna, "Cna", "ONCOKB_FILTER_CNV")
             else:
                 out = temppath
                 name = "01_CNA_ndiscrete.txt"
                 cna = pd.read_csv(out, sep="\t",
-                                  dtype={"Copy_Number_Alteration":int})
+                                  dtype={**ID_DTYPES, "Copy_Number_Alteration": int})
 
             logger.info("Analyzing cna sample(s)")
 
             cna["Copy_Number_Alteration"] = 0
 
-            if cna["TC"].isna().all():
-                logger.warning("TC column is empty or contains only NaNs! "
-                               "This column is required when CNVKIT_algorithm = True!")
-                return sid_path
-
             for sample_id, sample_df in cna.groupby("Tumor_Sample_Barcode"):
-                tc_val = sample_df["TC"].iloc[0]
-
-                if pd.isna(tc_val):
-                    logger.warning(f"Skipping sample {sample_id} due to NaN TC value.")
-                    continue
-
-                try:
-                    tc = int(tc_val)
-                except (ValueError, TypeError):
-                    logger.warning(f"Skipping sample {sample_id} due to invalid TC value: {tc_val}")
-                    continue
+                # Samples without a valid TC were already left out above
+                tc = int(sample_df["TC"].iloc[0])
 
                 purity = tc / 100
                 copy_nums = np.arange(6)
@@ -463,11 +547,8 @@ def cnv_type_from_folder(input_path: str,
             cna["Tumor_Sample_Barcode"] = cna[
                 "Tumor_Sample_Barcode"].str.replace(
                     ".cnv.bam", "", regex=False)
-
-            data_cna = cna.pivot_table(
-                index="Hugo_Symbol",
-                columns="Tumor_Sample_Barcode",
-                values="Copy_Number_Alteration", fill_value=0)
+            data_cna = build_cna_matrix(
+                cna, analysed_samples, df_table["Hugo_Symbol"])
             data_cna.to_csv(Path(output_folder) / "data_cna.txt",
                             index=True, sep="\t")
 
@@ -478,17 +559,13 @@ def cnv_type_from_folder(input_path: str,
                 "Tumor_Sample_Barcode"].str.replace(
                     ".cnv.bam", "", regex=True)
 
-            data_cna = df_table_filt.pivot_table(
-                index="Hugo_Symbol",
-                columns="Tumor_Sample_Barcode",
-                values="Copy_Number_Alteration",
-                fill_value=0).astype(int)
-            if not data_cna.empty:
-                data_cna.to_csv(Path(output_folder) / "data_cna.txt",
-                                index=True, sep="\t")
+            data_cna = build_cna_matrix(
+                df_table_filt, analysed_samples,
+                df_table["Hugo_Symbol"]).astype(int)
+            data_cna.to_csv(Path(output_folder) / "data_cna.txt",
+                            index=True, sep="\t")
 
     return sid_path
-
 
 def get_snv_from_folder(inputfolder_snv: str) -> list[str]:
     """List all VCF files in a given folder.
@@ -626,8 +703,14 @@ def vcf2maf_constructor(v: str,
 
     out_file = Path(output_folder) / "maf" / (file_vcf + ".maf")
     if CLINV.strip() != "":
+        # CLNSIG, ONC and SCI, kept in the MAF with --retain-ann (vcf2maf
+        # drops custom annotations otherwise) - see clinvar_column.
+        clinv, clinvar_cols = clinvar_column.custom_annotation(CLINV)
         cl.append("--vep-custom")
-        cl.append(CLINV)
+        cl.append(clinv)
+        if clinvar_cols:
+            cl.append("--retain-ann")
+            cl.append(",".join(clinvar_cols))
     else:
         logger.warning("CLINV section in [Paths] in conf.ini is not compiled. "
         "This step will be skipped")
@@ -670,7 +753,8 @@ def run_vcf2maf(cl: list, sample: str) -> None:
     logger.info(f"Starting vcf2maf conversion of {sample}... This may take several "
     "minutes (approx 5 minutes per sample).")
     logger.info(f"args={cl}")
-    sout = subprocess.run(cl, capture_output=True, check=False)
+    sout = subprocess.run(cl, capture_output=True, check=False,
+                          env=vep_tools.vep_environment(VEP_PATH))
 
     if sout.stderr is not None:
         if "ERROR" not in sout.stderr.decode("ascii"):
@@ -771,6 +855,22 @@ def split_colocated_variants(vcf_path: str, work_dir: str) -> list[str]:
     return extra_paths
 
 
+def drop_cache_clin_sig(cl: list) -> None:
+    """Drop the VEP-cache CLIN_SIG column from the MAF a vcf2maf command wrote.
+
+    Applied to every MAF of a sample, recovered variants included: they are
+    concatenated by position, so they must all have the same columns.
+
+    Args:
+        cl (list): The vcf2maf command line, from vcf2maf_constructor().
+
+    """
+    clnsig = clinvar_column.clnsig_column(CLINV)
+    if clnsig:
+        clinvar_column.drop_cache_column(
+            cl[cl.index("--output-maf") + 1], clnsig)
+
+
 def recover_colocated_variants(v: str, temporary: str, output_folder: str,
                                sample: str) -> None:
     """Call after the normal vcf2maf run for sample `sample` on VCF `v`:
@@ -804,6 +904,7 @@ def recover_colocated_variants(v: str, temporary: str, output_folder: str,
     for extra_vcf in extra_vcfs:
         cl_extra = vcf2maf_constructor(extra_vcf, temporary, output_folder)
         run_vcf2maf(cl_extra, sample)
+        drop_cache_clin_sig(cl_extra)
 
 
 def create_folder(output_folder: str,
@@ -903,7 +1004,7 @@ def check_multiple_file(input_file: str, multiple: bool) -> None:
     """
     conf_snv = config.get("Multiple", "SNV")
     conf_cnv = config.get("Multiple", "CNV")
-    file_paths = pd.read_csv(input_file, sep="\t", header=0)
+    file_paths = pd.read_csv(input_file, sep="\t", header=0, dtype=ID_DTYPES)
     snv_file_path = file_paths["snv_path"].isna().all()
     cnv_file_path = file_paths["cnv_path"].isna().all()
 
@@ -1761,10 +1862,26 @@ def fill_fusion_from_temp(
                 logger.info(f"No Fusions found in {fusion_file}")
                 continue
             logger.info(f"Fusions found in {fusion_file}")
+            # The minimum read count applies to tumor supporting reads
+            # (Tumor_Variant_Count) only - never to Normal_Paired_End_Read_Count,
+            # which in the cBioPortal format holds normal-sample reads.
+            has_read_count = sv_columns.READ_COUNT in ff.columns
+            if not has_read_count:
+                legacy = (f" ({sv_columns.LEGACY_READ_COUNT} is not used for "
+                          "filtering)"
+                          if sv_columns.LEGACY_READ_COUNT in ff.columns else "")
+                logger.warning(
+                    f"{fusion_file} has no {sv_columns.READ_COUNT} column: "
+                    f"the minimum read count ({thr_fus}) is not "
+                    f"applied{legacy}")
             for fus in ff.itertuples(index=False):
-                if (str(fus.Sample_Id).strip() in clin_file["SAMPLE_ID"].astype(str).to_numpy() and
-                eval("int(fus.Normal_Paired_End_Read_Count)" + thr_fus)):
-                    fusion_table.write("\t".join(map(str, fus)) + "\n")
+                if (str(fus.Sample_Id).strip()
+                        not in clin_file["SAMPLE_ID"].astype(str).to_numpy()):
+                    continue
+                if (has_read_count and not eval(
+                        "int(getattr(fus, sv_columns.READ_COUNT))" + thr_fus)):
+                    continue
+                fusion_table.write("\t".join(map(str, fus)) + "\n")
 
 
 def annotate_fusion(
@@ -1797,19 +1914,19 @@ def annotate_fusion(
         fusion_table_df.to_csv(fusion_table_file, sep="\t", index=False)
         fusion_table_file_out = fusion_table_file.with_suffix(".ann.txt")
         cmd = [
-            sys.executable, "oncokb-annotator/FusionAnnotator.py",
+            sys.executable, code_path("oncokb_run.py"),
+            code_path("oncokb-annotator", "FusionAnnotator.py"),
             "-i", str(fusion_table_file),
-            "-o", str(fusion_table_file_out),
-            "-b", config.get("OncoKB", "ONCOKB")]
+            "-o", str(fusion_table_file_out)]
 
     else:
         fusion_table_file_out = fusion_table_file.with_suffix(".ann.txt")
         cmd = [
-            sys.executable, "oncokb-annotator/FusionAnnotator.py",
+            sys.executable, code_path("oncokb_run.py"),
+            code_path("oncokb-annotator", "FusionAnnotator.py"),
             "-i", str(fusion_table_file),
             "-o", str(fusion_table_file_out),
-            "-t", cancer.upper(),
-            "-b", config.get("OncoKB", "ONCOKB")]
+            "-t", cancer.upper()]
 
     oncokb_runner.run_annotator(cmd, "fusions", output_folder)
 
@@ -1835,10 +1952,7 @@ def fill_fusion_from_combined(
 
     fusion_table_path = Path(fusion_table_file)
     with fusion_table_path.open("w") as fusion_table:
-        header = (
-            "Sample_Id\tSV_Status\tClass\tSite1_Hugo_Symbol\tSite2_Hugo_Symbol\t"
-            "Normal_Paired_End_Read_Count\tEvent_Info\tRNA_Support\n")
-        fusion_table.write(header)
+        fusion_table.write("\t".join(sv_columns.FUSION_COLUMNS) + "\n")
 
         for k, v in combined_dict.items():
             fusions=[]
@@ -1861,13 +1975,15 @@ def fill_fusion_from_combined(
                     site1_Position = fus["Site1_Position"]
                     site2_Position = fus["Site2_Position"]
 
-                    if eval("int(fus['Normal_Paired_End_Read_Count'])" + thr_fus):
-                        fusion_table.write(
-                            str(k).strip() + "\tSOMATIC\tFUSION\t" +
-                            str(site1_hugo_symbol) + "\t" +
-                            str(site2_hugo_symbol) + "\t" +
-                            fus["Normal_Paired_End_Read_Count"] + "\t" +
-                            fus["Event_Info"] + " Fusion\tYes\n")
+                    if eval("int(fus['Tumor_Variant_Count'])" + thr_fus):
+                        # Same order as sv_columns.FUSION_COLUMNS
+                        row = [
+                            str(k).strip(), "SOMATIC", "FUSION",
+                            str(site1_hugo_symbol), site1_Chromosome, site1_Position,
+                            str(site2_hugo_symbol), site2_Chromosome, site2_Position,
+                            fus["Tumor_Variant_Count"],
+                            fus["Event_Info"] + " Fusion", "Yes"]
+                        fusion_table.write("\t".join(row) + "\n")
 
 
 def fill_splice_from_combined(
@@ -1908,9 +2024,7 @@ def fill_splice_from_combined(
     logger.info("Adding splice variants to data_sv.txt file...")
 
     fusion_table_path = Path(fusion_table_file)
-    header = (
-        "Sample_Id\tSV_Status\tClass\tSite1_Hugo_Symbol\tSite2_Hugo_Symbol\t"
-        "Normal_Paired_End_Read_Count\tEvent_Info\tRNA_Support\n")
+    header = "\t".join(sv_columns.FUSION_COLUMNS) + "\n"
 
     existing_lines = []
     if fusion_table_path.exists():
@@ -1922,14 +2036,11 @@ def fill_splice_from_combined(
                 line for line in existing_lines[1:]
                 if len(line.split("\t")) <= 2 or line.split("\t")[2] != "SPLICE"]
 
-    # Splice rows only ever populate the base 8 columns (they skip
-    # FusionAnnotator, see this function's docstring) - but `header` may
-    # carry extra OncoKB columns already added by the fusion step above, so
-    # each row must be padded to the SAME width as the real header, not a
-    # hardcoded 8, or cBioPortal's validator rejects it ("Expected N columns
-    # based on header, found 8").
-    n_extra_cols = max(0, len(header.rstrip("\n").split("\t")) - 8)
-    extra_cols = "\t" * n_extra_cols
+    # Splice rows skip FusionAnnotator (see this function's docstring), but
+    # `header` may carry the OncoKB columns already added by the fusion step
+    # above. Writing each row by column name keeps it as wide as the real
+    # header, which cBioPortal's validator requires.
+    columns = header.rstrip("\n").split("\t")
 
     new_rows = []
     for k, v in combined_dict.items():
@@ -1962,10 +2073,13 @@ def fill_splice_from_combined(
                 "- this is the first code path to see a real populated "
                 "[Splice Variants] row, please spot-check this row against "
                 "the source CombinedVariantOutput.tsv file.")
+            row = {
+                "Sample_Id": str(k).strip(), "SV_Status": "SOMATIC",
+                "Class": "SPLICE", "Site1_Hugo_Symbol": str(gene),
+                "Site2_Hugo_Symbol": str(gene), sv_columns.READ_COUNT: ssr,
+                "Event_Info": event_info, "RNA_Support": "Yes"}
             new_rows.append(
-                str(k).strip() + "\tSOMATIC\tSPLICE\t" +
-                str(gene) + "\t" + str(gene) + "\t" +
-                ssr + "\t" + event_info + "\tYes" + extra_cols + "\n")
+                "\t".join(row.get(col, "") for col in columns) + "\n")
 
     if not new_rows and not existing_lines:
         logger.info(
@@ -2283,8 +2397,14 @@ def validate_input(
         msg = "The input file is missing some important columns!"
         raise(ValueError(msg))
 
-    if oncokb and config.get("OncoKB", "ONCOKB") == "":
-        msg = "oncokb option was set but ONCOKB field in conf.ini is empty!"
+    if config.get("OncoKB", "ONCOKB", fallback="").strip():
+        logger.warning("conf.ini still contains an OncoKB token ([OncoKB] "
+        "ONCOKB): Varan no longer reads it. Remove it from the file and set "
+        f"the {oncokb_token.TOKEN_ENV} environment variable instead.")
+
+    if oncokb and not oncokb_token.get_token():
+        msg = (f"oncokb option was set but the {oncokb_token.TOKEN_ENV} "
+               "environment variable is not set!")
         raise ValueError(msg)
 
     # Fail here, before the expensive VEP/vcf2maf step, rather than deep
@@ -2327,7 +2447,7 @@ def validate_input(
         logger.warning("OncoKB filter was selected in filters options but -k option "
         "was not set. This filtering will be ignored.")
 
-    cancer_cbio = pd.read_csv("cancer_list.txt", sep="\t")
+    cancer_cbio = pd.read_csv(code_path("cancer_list.txt"), sep="\t")
     cancer_cbio = cancer_cbio["TYPE_OF_CANCER_ID"].to_numpy().tolist()
 
     if cancer not in cancer_cbio:
@@ -2507,12 +2627,11 @@ def update_data_clinical_with_exon_info(
             with open(data_clin_path, "r") as f:
                 header_lines = [next(f) for _ in range(4)]
 
-            data_clin_df = pd.read_csv(
-                data_clin_path, 
-                sep="\t", 
-                header=4, 
-                dtype={"SAMPLE_ID": str}
-            )
+            # Every cell as written (text): this rewrites the whole file, and
+            # type inference would change values it only passes through
+            # (e.g. 00012345 -> 12345 in PATIENT_ID or ALIAS).
+            data_clin_df = pd.read_csv(data_clin_path, sep="\t", header=4,
+                                       dtype=str, keep_default_na=False)
             merged_data_clin = pd.merge(data_clin_df, all_exon_dfs, on="SAMPLE_ID", how="left")
 
             new_columns = ["Exonic_BRCA1", "Exonic_BRCA2", "BRCA1_details", "BRCA2_details"]
@@ -2763,7 +2882,7 @@ def _walk_setup(
         msg = "Exiting from walk script!"
         raise(FileNotFoundError(msg))
 
-    img_path = Path("docs") / "img" / "logo_VARAN.png"
+    img_path = Path(code_path("docs", "img", "logo_VARAN.png"))
     if img_path.exists():
         img_output_dir = Path(output_folder) / "img"
         img_output_dir.mkdir(parents=True, exist_ok=True)
@@ -2976,6 +3095,7 @@ def _walk_process_snv(ctx: WalkContext) -> None:
             for k, v in s_id_path_snv.items():
                 cl = vcf2maf_constructor(v, temporary, ctx.output_folder)
                 run_vcf2maf(cl, k)
+                drop_cache_clin_sig(cl)
                 recover_colocated_variants(v, temporary, ctx.output_folder, k)
 
                 if ctx.sigma:
@@ -3143,13 +3263,20 @@ def _walk_process_fusion(ctx: WalkContext) -> None:
             fusion_table_file_out = fusion_table_file
             data_sv_tmp = pd.read_csv(fusion_table_file_out, sep="\t", dtype=str)
 
-        if "Normal_Paired_End_Read_Count" in data_sv_tmp.columns:
-            data_sv_tmp["Normal_Paired_End_Read_Count"] = pd.to_numeric(data_sv_tmp["Normal_Paired_End_Read_Count"], errors='coerce')
-            data_sv_tmp = data_sv_tmp.sort_values(by="Normal_Paired_End_Read_Count", ascending=False)
-            col_subset = [col for col in data_sv_tmp.columns if col != "Normal_Paired_End_Read_Count"]
-
-            data_sv_tmp = data_sv_tmp.drop_duplicates(subset=col_subset, keep='first')
-            data_sv_tmp["Normal_Paired_End_Read_Count"] = data_sv_tmp["Normal_Paired_End_Read_Count"].astype(str).str.replace(r'\.0$', '', regex=True).replace('nan', '')
+        # Rows identical apart from the read count: keep the most supported.
+        read_count = next(
+            (c for c in sv_columns.READ_COUNT_COLUMNS
+             if c in data_sv_tmp.columns), None)
+        if read_count:
+            data_sv_tmp[read_count] = pd.to_numeric(
+                data_sv_tmp[read_count], errors="coerce")
+            data_sv_tmp = data_sv_tmp.sort_values(by=read_count, ascending=False)
+            col_subset = [c for c in data_sv_tmp.columns if c != read_count]
+            data_sv_tmp = data_sv_tmp.drop_duplicates(
+                subset=col_subset, keep="first")
+            data_sv_tmp[read_count] = (
+                data_sv_tmp[read_count].astype(str)
+                .str.replace(r"\.0$", "", regex=True).replace("nan", ""))
 
         else:
             data_sv_tmp = data_sv_tmp.drop_duplicates(keep='first')

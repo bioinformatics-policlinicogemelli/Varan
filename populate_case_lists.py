@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 from loguru import logger
+from sample_ids import ID_DTYPES
 
 
 def populate_cases_sv(project_id: str, folder: str, cases_list_dir: str,
@@ -48,7 +49,7 @@ def populate_cases_sv(project_id: str, folder: str, cases_list_dir: str,
 
     """
     try:
-        data_sv = pd.read_csv(Path(folder) / "data_sv.txt", sep="\t", dtype={"Sample_Id": str})
+        data_sv = pd.read_csv(Path(folder) / "data_sv.txt", sep="\t", dtype=ID_DTYPES)
     except pd.errors.EmptyDataError:
         logger.exception("data_sv.txt is empty, skipping this step!")
         return()
@@ -99,7 +100,7 @@ def populate_cases_cna(project_id: str, folder: str, cases_list_dir: str,
 
     """
     try:
-        data_cna = pd.read_csv(Path(folder) / "data_cna.txt", sep="\t", dtype=str)
+        data_cna = pd.read_csv(Path(folder) / "data_cna.txt", sep="\t", dtype=ID_DTYPES)
     except pd.errors.EmptyDataError:
         logger.error("data_cna.txt is empty, skipping this step!")
         return
@@ -146,7 +147,7 @@ def populate_cases_sequenced(project_id: str, folder: str, cases_list_dir: str,
     """
     try:
         data_sequenced = pd.read_csv(Path(folder) / "data_mutations_extended.txt",
-                                    sep="\t", low_memory=False, dtype={"Tumor_Sample_Barcode": str})
+                                    sep="\t", low_memory=False, dtype=ID_DTYPES)
     except pd.errors.EmptyDataError:
         logger.error("data_mutations_extended.txt is empty, skipping this step!")
         return

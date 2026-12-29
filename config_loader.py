@@ -41,11 +41,14 @@ from __future__ import annotations
 
 from configparser import ConfigParser
 
-_config_path = "conf.ini"
+from conf_path import conf_path
+
+# None means conf_path(): VARAN_CONF if set, else the conf.ini next to the code.
+_config_path: str | None = None
 _config: ConfigParser | None = None
 
 
-def set_config_path(path: str) -> None:
+def set_config_path(path: str | None) -> None:
     """Set the conf.ini path this run should use.
 
     Must be called before the first `get_config()` call actually reads the
@@ -53,7 +56,8 @@ def set_config_path(path: str) -> None:
     most of them read the config at import time.
 
     Args:
-        path (str): Path to the conf.ini file to use for this run.
+        path (str | None): Path to the conf.ini file to use for this run, or
+            None for the default one (see conf_path.conf_path).
 
     Returns:
         None
@@ -78,11 +82,12 @@ def get_config() -> ConfigParser:
     global _config
     if _config is None:
         _config = ConfigParser()
-        found = _config.read(_config_path)
+        path = _config_path or conf_path()
+        found = _config.read(path)
         if not found:
             from loguru import logger
             logger.warning(
-                f"conf.ini not found at '{_config_path}' - continuing with "
+                f"conf.ini not found at '{path}' - continuing with "
                 "no configuration loaded. Use --config <path> to point at "
                 "the right file if this wasn't expected.")
     return _config

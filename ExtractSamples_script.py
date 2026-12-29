@@ -30,6 +30,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from file_copy import copy_content
+
 from loguru import logger
 
 from ExtractSamples_functions import (
@@ -56,7 +58,7 @@ def extract_main(oldpath: str,
                  extract_path: str,
                  output: str,
                  study_id: str,
-                 overwrite: str) -> None:
+                 overwrite: str) -> str:
     """Extract specified samples from an existing study folder.
 
     Validates inputs, creates a versioned output folder,
@@ -72,7 +74,7 @@ def extract_main(oldpath: str,
         overwrite (bool): Whether to overwrite the latest version folder if it exists.
 
     Returns:
-        None
+        str: The output study folder that was created.
 
     """
     start_time = datetime.now().astimezone().strftime("%d/%m/%Y, %H:%M:%S")
@@ -125,7 +127,7 @@ def extract_main(oldpath: str,
     try:
         meta_files = Path(oldpath).glob("*meta*")
         for file in meta_files:
-            shutil.copy(file, output)
+            copy_content(file, output)
 
         with Path(extract_path).open() as f:
             sample_ids = [line.strip() for line in f]
@@ -163,3 +165,5 @@ def extract_main(oldpath: str,
 
     logger.success("The process ended without errors")
     logger.success("Successfully extracted sample(s)!")
+
+    return str(output)

@@ -281,6 +281,8 @@ VEP_DATA = &lt; string &gt;
 CACHE = &lt; string &gt;</pre>
             
             <p>⚠️ The reference genome must be the same used for the secondary analysis and the VCFs annotation.</p>
+            <p>CLINV is passed to VEP as a custom annotation, in VEP's <code>--custom</code> format, e.g. <code>/path/clinvar_20261115.vcf.gz,ClinVar,vcf,exact,0,CLNSIG</code>. Varan annotates the three ClinVar classifications (CLNSIG, ONC and SCI are added to the field list if missing) and the MAF files get three columns from that ClinVar release: <code>ClinVar_CLNSIG</code> (germline classification), <code>ClinVar_ONC</code> (oncogenicity) and <code>ClinVar_SCI</code> (somatic clinical impact), in ClinVar's own spelling (e.g. <code>Benign/Likely_benign</code>). The CLIN_SIG column, which VEP fills from the older ClinVar data bundled in its cache, is then removed. If CLINV is empty, the MAF files keep CLIN_SIG from the VEP cache.</p>
+            <p>The CLIN_SIG list in [Filters] (filter <code>c</code>) is applied to <code>ClinVar_CLNSIG</code>, or to CLIN_SIG when CLINV is empty: a variant is removed only if all its classifications are in the list. The comparison is case-insensitive.</p>
 
             <h6>Multiple</h6>
             <p>In this section, it's possible to specify the paths in case of multiple SNV, CNV, and/or Combined Variant Output files analysis.</p>
@@ -298,10 +300,12 @@ ZIP_SNV_FILTERED = &lt; boolean &gt;</pre>
 
 
             <h6>OncoKB</h6>
-            <p>In this section, it's possible to insert the personal <a href="https://www.oncokb.org/">oncoKB</a> key. This key is required to execute the oncoKB annotation.</p>
-            <pre>[OncoKB]
-ONCOKB= &lt; string &gt;</pre>
-            <p>⚠️ You can request the oncoKB key <a href="https://www.oncokb.org/account/register">here</a></p>
+            <p>The <a href="https://www.oncokb.org/">OncoKB</a> annotation requires a personal OncoKB API token. It does not go in conf.ini: set it in the <code>ONCOKB_API_TOKEN</code> environment variable before running Varan.</p>
+            <pre>export ONCOKB_API_TOKEN=&lt; token &gt;</pre>
+            <p>Varan never writes the token to its logs or reports, and does not pass it on the command line of the annotator, so other users of the same machine cannot see it. To keep the token out of your scripts, you can store it in a file readable only by you and load it from there:</p>
+            <pre>export ONCOKB_API_TOKEN=$(cat ~/.config/varan/oncokb_token)</pre>
+            <p>Never write the token in conf.ini or in any file of the repository: a secret scan (<a href="https://github.com/gitleaks/gitleaks">gitleaks</a>, with the rules in <code>.gitleaks.toml</code>) runs on every pull request and rejects commits that contain an OncoKB token.</p>
+            <p>⚠️ You can request the OncoKB API token <a href="https://www.oncokb.org/account/register">here</a></p>
 
             <h6>Project</h6>
             <p>In this section, it's possible to specify project info like study name, ID, description, and profile. These info will be inserted in meta files.</p>

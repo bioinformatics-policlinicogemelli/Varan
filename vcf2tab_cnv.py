@@ -37,6 +37,7 @@ from typing import Dict, Optional
 
 import pandas as pd
 from loguru import logger
+from sample_ids import ID_DTYPES
 
 from cnv_focality import classify_focality
 
@@ -59,9 +60,10 @@ def is_positive(number: float, sample: str) -> bool:
     """
     if number > 0:
         return True
-    with Path("negative_FC.log").open("a") as n:
-        n.write(f"[WARNING] the sample {sample} has a Fold change in CNV with "
-        "negative value\n")
+    # Logged instead of appended to ./negative_FC.log, which landed in the
+    # code folder (read-only when installed as a release).
+    logger.warning(f"The sample {sample} has a Fold change in CNV with "
+                   "negative value")
     return False
 
 
@@ -268,10 +270,21 @@ def parse_fc_and_gene(
 
     """
     if version == "VCFv4.1":
-        gene = next(info.split("=")[-1] for info in infos if "ANT" in info)
+        gene = next(
+            (info.split("=")[-1] for info in infos if "ANT" in info), "NA")
         fc = fields[-1] if file_format == "FC" else "."
     elif version == "VCFv4.2":
-        gene = next(info.split("=")[-1] for info in infos if "SEGID" in info)
+        # A default (rather than letting next() raise StopIteration) keeps
+        # one row without a SEGID annotation from taking down the whole
+        # file: an unhandled exception here previously propagated out of
+        # vcf_to_table_fc() and aborted ALL of THIS sample's seg.fc.txt
+        # rows - even the ones already written - while vcf_to_table()
+        # (which doesn't need SEGID) had already finished writing the
+        # sample's full .seg file moments earlier. That's how a sample can
+        # end up present in data_cna_hg19.seg but missing (or partial) in
+        # data_cna_hg19.seg.fc.txt.
+        gene = next(
+            (info.split("=")[-1] for info in infos if "SEGID" in info), "NA")
         format_infos = file_format.split(":")
         sample_infos_split = sample_infos.split(":")
         fc_position = format_infos.index("SM")
@@ -443,7 +456,7 @@ def load_table(file_path: str) -> pd.DataFrame:
         DataFrame containing the table contents.
 
     """
-    return pd.read_csv(file_path, sep="\t", header=0)
+    return pd.read_csv(file_path, sep="\t", header=0, dtype=ID_DTYPES)
 
 
 def main(my_input: str, my_output: str, sample: str, mode: str) -> None:
