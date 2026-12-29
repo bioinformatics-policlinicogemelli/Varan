@@ -163,7 +163,12 @@ def delete_cna(file_path: str, sample_ids: list[str], output_folder: str) -> Non
     """
     file = pd.read_csv(file_path, sep="\t", index_col=0, dtype=ID_DTYPES)
     filtered = file.drop(columns=sample_ids, axis=1, errors="ignore")
-    filtered = filtered.loc[(filtered != 0).any(axis=1)]
+    # Genes without alterations are kept: a table without rows is deleted as
+    # empty, and its samples would no longer count as analysed for CNA.
+    if filtered.columns.empty:
+        logger.warning("No remaining sample has CNA data: data_cna.txt is not "
+                       "written.")
+        return
     output_path = Path(output_folder) / "data_cna.txt"
     filtered.to_csv(output_path, sep="\t")
 

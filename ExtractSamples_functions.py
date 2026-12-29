@@ -174,7 +174,12 @@ def extract_cna(file_path: str,
     file = pd.read_csv(file_path, sep="\t", index_col=0, dtype=ID_DTYPES)
     columns_to_keep = [sample for sample in sample_ids if sample in file.columns]
     extracted = file.loc[:, columns_to_keep]
-    extracted = extracted.loc[(extracted != 0).any(axis=1)]
+    # Genes without alterations are kept: a table without rows is deleted as
+    # empty, and its samples would no longer count as analysed for CNA.
+    if extracted.columns.empty:
+        logger.warning("No extracted sample has CNA data: data_cna.txt is not "
+                       "written.")
+        return
     outpath=Path(output_folder) / "data_cna.txt"
     extracted.to_csv(outpath, index=True, sep="\t")
 
