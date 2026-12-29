@@ -442,6 +442,28 @@ def vcf_to_table_fc(tc_lookup: Dict[str, float], vcf_file: str, table_file: str,
                 f"{discr}\t{cn_unadjusted}\t{cn_adjusted}\t{cnv_class}\n")
 
 
+def lists_all_genes(vcf_file: str) -> bool:
+    """Tell whether a CNV VCF has a record for every analysed gene.
+
+    DRAGEN (Illumina TSO500 solid and ctDNA) writes one record per gene of the
+    panel, altered or not. Other sources may list only some of the genes.
+
+    Args:
+        vcf_file (str): Path to the CNV VCF.
+
+    Returns:
+        bool: True if the file was written by DRAGEN.
+
+    """
+    with Path(vcf_file).open() as vcf:
+        for line in vcf:
+            if not line.startswith("##"):
+                break
+            if line.startswith("##DRAGENVersion"):
+                return True
+    return False
+
+
 def load_table(file_path: str) -> pd.DataFrame:
     """Load a tab-delimited table file into a Pandas DataFrame.
 

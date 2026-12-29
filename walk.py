@@ -181,7 +181,8 @@ def has_valid_tc(tc_val: object) -> bool:
 
 def build_cna_matrix(calls: pd.DataFrame,
                      samples: set[str],
-                     genes: pd.Series) -> pd.DataFrame:
+                     genes: pd.Series,
+                     panel_genes: pd.Series) -> pd.DataFrame:
     """Build the gene x sample matrix written to data_cna.txt.
 
     cBioPortal considers a sample profiled for CNA only if it has a column in
@@ -193,16 +194,21 @@ def build_cna_matrix(calls: pd.DataFrame,
         calls (pd.DataFrame): One row per call, with Hugo_Symbol,
             Tumor_Sample_Barcode and Copy_Number_Alteration.
         samples (set[str]): Analysed samples; each one gets a column.
-        genes (pd.Series): Analysed genes, used as rows only when there is no
-            call at all, since a matrix without rows would hold no sample.
+        genes (pd.Series): Genes found in the CNV files, used as rows only
+            when there would be none, since a matrix without rows would hold
+            no sample.
+        panel_genes (pd.Series): Genes from the CNV files that list all the
+            analysed ones (see vcf2tab_cnv.lists_all_genes): always written,
+            also without calls. Empty if no file does.
 
     Returns:
         pd.DataFrame: Matrix with genes as rows and samples as columns.
 
     """
     columns = pd.Index(sorted(samples), name="Tumor_Sample_Barcode")
+    rows = set(calls["Hugo_Symbol"].dropna()) | set(panel_genes.dropna())
+    rows = pd.Index(sorted(rows or set(genes.dropna())), name="Hugo_Symbol")
     if calls.empty:
-        rows = pd.Index(sorted(genes.dropna().unique()), name="Hugo_Symbol")
         return pd.DataFrame(0, index=rows, columns=columns)
 
     matrix = calls.pivot_table(
@@ -210,7 +216,7 @@ def build_cna_matrix(calls: pd.DataFrame,
         columns="Tumor_Sample_Barcode",
         values="Copy_Number_Alteration",
         fill_value=0)
-    return matrix.reindex(columns=columns, fill_value=0)
+    return matrix.reindex(index=rows, columns=columns, fill_value=0)
 
 
 def cnv_type_from_folder(input_path: str,
@@ -253,6 +259,8 @@ def cnv_type_from_folder(input_path: str,
     # Samples whose CNV file was read to the end. sid_path cannot tell: a
     # sample is added to it before its file is read.
     read_samples = set()
+    # Samples whose CNV file lists all the analysed genes
+    full_panel_samples = set()
 
     # vcf_to_table()/vcf_to_table_fc() append to these two files whenever
     # they already exist on disk (that's how they accumulate rows across
@@ -305,6 +313,8 @@ def cnv_type_from_folder(input_path: str,
                     sample_id, "w")
                 # Same shortening vcf_to_table_fc() applies to the ID column
                 read_samples.add(sample_id.split(".")[0])
+                if vcf2tab_cnv.lists_all_genes(sid_path[sample_id]):
+                    full_panel_samples.add(sample_id.split(".")[0])
 
         except Exception as err:
             # The bare "Error while reading X" below used to be the ONLY
@@ -377,6 +387,9 @@ def cnv_type_from_folder(input_path: str,
                            "not written.")
             return sid_path
 
+        panel_genes = df_table.loc[
+            df_table["Tumor_Sample_Barcode"].isin(full_panel_samples),
+            "Hugo_Symbol"]
         df_table_filt = df_table[
             df_table["Copy_Number_Alteration"].isin([-2,2])]
 
@@ -445,7 +458,7 @@ def cnv_type_from_folder(input_path: str,
                             "sample: data_cna.txt is written with 0 only.")
                 build_cna_matrix(
                     df_table_filt, analysed_samples, df_table["Hugo_Symbol"],
-                    ).to_csv(Path(output_folder) / "data_cna.txt",
+                    panel_genes).to_csv(Path(output_folder) / "data_cna.txt",
                              index=True, sep="\t")
                 return sid_path
 
@@ -548,7 +561,7 @@ def cnv_type_from_folder(input_path: str,
                 "Tumor_Sample_Barcode"].str.replace(
                     ".cnv.bam", "", regex=False)
             data_cna = build_cna_matrix(
-                cna, analysed_samples, df_table["Hugo_Symbol"])
+                cna, analysed_samples, df_table["Hugo_Symbol"], panel_genes)
             data_cna.to_csv(Path(output_folder) / "data_cna.txt",
                             index=True, sep="\t")
 
@@ -561,7 +574,7 @@ def cnv_type_from_folder(input_path: str,
 
             data_cna = build_cna_matrix(
                 df_table_filt, analysed_samples,
-                df_table["Hugo_Symbol"]).astype(int)
+                df_table["Hugo_Symbol"], panel_genes).astype(int)
             data_cna.to_csv(Path(output_folder) / "data_cna.txt",
                             index=True, sep="\t")
 
