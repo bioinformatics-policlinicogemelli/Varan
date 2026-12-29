@@ -168,15 +168,12 @@ def append_fusions_to_table(fusion_table_path: str, sample_id: str,
     Fusions are written through this plain `FUSIONS/*.tsv` path (read by
     `fill_fusion_from_temp()` in walk.py) rather than through a synthesized
     CombinedVariantOutput.tsv / comb_path file. That distinction matters:
-    `_walk_setup()` in walk.py detects "does this run have CombinedOutput"
-    by folder existence, not per-sample - so as soon as ANY sample in a
-    batch has a non-empty comb_path, the WHOLE run's MSI/TMB handling
-    silently switches from the sample.tsv-driven VALUE+THR precedence path
-    (`fill_from_file`) to the native-CombinedOutput path
-    (`fill_from_combined`), defeating any vendor's own MSI/TMB columns for
-    every sample in the batch, not just the one needing fusions. Originally
-    found and fixed for Guardant; the same hazard applies to any future
-    vendor, which is why this lives here instead of in guardant.py.
+    walk.py detects "does this run have CombinedOutput" by folder existence,
+    not per-sample, so one such file would make it look for the fusions, MSI
+    and TMB of every sample of the batch in CombinedVariantOutput files that
+    do not exist. The MSI/TMB written in sample.tsv would be kept (see
+    `keep_typed_values()` in walk.py), but not the fusions. This applies to
+    any vendor, which is why it lives here instead of in guardant.py.
     """
     is_new = not os.path.exists(fusion_table_path)
     with open(fusion_table_path, "a") as f:
