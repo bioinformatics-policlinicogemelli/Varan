@@ -27,6 +27,7 @@ from pathlib import Path
 import pandas as pd
 from loguru import logger
 
+import vcf_samples
 from populate_case_lists import write_profiled
 
 
@@ -150,7 +151,7 @@ def extract_maf_folder(filters: str, oncokb: str | bool) -> str:
     return folder
 
 
-def sequenced_samples(sample_tsv: str, maf_folder: Path) -> list[str]:
+def sequenced_samples(snv_samples: dict[str, str], maf_folder: Path) -> list[str]:
     """Return the samples analysed for mutations, also if none was found.
 
     A sample is listed only if it has a MAF file in the last folder used,
@@ -158,48 +159,31 @@ def sequenced_samples(sample_tsv: str, maf_folder: Path) -> list[str]:
     failed) we do not know whether it has mutations.
 
     Args:
-        sample_tsv (str): The sample.tsv table of the run.
+        snv_samples (dict[str, str]): SAMPLE_ID of each SNV file of the run.
         maf_folder (Path): Folder with the MAF files that are concatenated.
 
     Returns:
-        list[str]: Sample IDs, in the order of sample.tsv.
+        list[str]: Sample IDs, in the order of snv_samples.
 
     """
-    rows = pd.read_csv(sample_tsv, sep="\t", dtype=str).fillna("")
-    ids = [s.strip() for s in rows["SAMPLE_ID"] if s.strip()]
-    owner = {
-        Path(path.strip()).name.replace(".vcf", ""): sample_id.strip()
-        for sample_id, path in zip(rows["SAMPLE_ID"], rows["snv_path"])
-        if path.strip()}
-
-    analysed = set()
-    for maf in maf_folder.glob("*.maf"):
-        # <vcf name>[.FILTERED].vcf[_OncoAnnotated].maf
-        name = maf.name.rsplit(".vcf", 1)[0].removesuffix(".FILTERED")
-        if ".colocated_layer" in name or not maf.stat().st_size:
-            continue
-        # Folder and multi-sample input: files named after the sample. The
-        # longest ID wins, so that S1_2.vcf belongs to S1_2 and not to S1.
-        analysed.add(owner.get(name) or max(
-            (s for s in ids
-             if name.startswith(s) and name[len(s):][:1] in "._-"),
-            key=len, default=None))
-
-    missing = [s for s, path in zip(rows["SAMPLE_ID"].str.strip(), rows["snv_path"])
-               if path.strip() and s not in analysed]
+    analysed = {
+        vcf_samples.sample_of_maf(maf.name, snv_samples)
+        for maf in maf_folder.glob("*.maf")
+        if ".colocated_layer" not in maf.name and maf.stat().st_size}
+    missing = [s for s in snv_samples.values() if s not in analysed]
     if missing:
         logger.warning(
             f"No final MAF for {', '.join(missing)}: mutations not reported, "
             "and not listed as analysed for them")
-    return [s for s in ids if s in analysed]
+    return [s for s in snv_samples.values() if s in analysed]
 
 
-def record_sequenced(
-    sample_tsv: str, output_folder: str, filters: str, oncokb: str | bool) -> None:
+def record_sequenced(output_folder: str, filters: str, oncokb: str | bool) -> None:
     """Record the samples analysed for mutations, for cases_sequenced.txt."""
     maf_folder = Path(output_folder) / extract_maf_folder(filters, oncokb)
     write_profiled(
-        output_folder, "sequenced", sequenced_samples(sample_tsv, maf_folder))
+        output_folder, "sequenced", sequenced_samples(
+            vcf_samples.read_snv_samples(output_folder), maf_folder))
 
 
 def concatenate_main(

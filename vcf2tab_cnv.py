@@ -174,7 +174,8 @@ def extract_header_positions(header_line: str, sample: str) -> dict:
     }
 
 
-def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str) -> None:
+def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str,
+                 vcf_name: str | None = None) -> None:
     """Convert a VCF CNV file into a tab-delimited file with log2 fc values.
 
     Parameters
@@ -184,9 +185,11 @@ def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str) -> None
     table_file : str
         Path to the output table file.
     sample : str
-        Sample ID to extract from the VCF.
+        Sample ID, written in the table.
     mode : str
         File mode, "a" for append or "w" for write.
+    vcf_name : str, optional
+        Name of the sample in the VCF, if it is not the sample ID.
 
     Returns
     -------
@@ -201,7 +204,6 @@ def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str) -> None
         if mode != "a":
             table.write("ID\tchrom\tloc.start\tloc.end\tnum.mark\tseg.mean\n")
 
-        sample = sample.split(".")[0]
         header_positions = {}
 
         for line in vcf:
@@ -212,7 +214,7 @@ def vcf_to_table(vcf_file: str, table_file: str, sample: str, mode: str) -> None
                 continue
 
             if line.startswith("#"):
-                header_positions = extract_header_positions(line, sample)
+                header_positions = extract_header_positions(line, vcf_name or sample)
                 continue
 
             fields = line.strip().split("\t")
@@ -336,7 +338,8 @@ def load_tc_lookup(sample_info_path: Path) -> tuple[dict[str, float], Optional[s
     return tc_by_sample, None
 
 
-def vcf_to_table_fc(tc_lookup: Dict[str, float], vcf_file: str, table_file: str, sample: str, mode: str) -> None:
+def vcf_to_table_fc(tc_lookup: Dict[str, float], vcf_file: str, table_file: str, sample: str, mode: str,
+                    vcf_name: str | None = None) -> None:
     """Convert VCF CNV to table format with FC, gene, discrete, and CNV adjusted/unadjusted values.
 
     Parameters
@@ -351,9 +354,11 @@ def vcf_to_table_fc(tc_lookup: Dict[str, float], vcf_file: str, table_file: str,
     table_file : str
         Path to the output table file.
     sample : str
-        Sample ID to extract from the VCF.
+        Sample ID, written in the table.
     mode : str
         File mode, "a" for append or "w" for write.
+    vcf_name : str, optional
+        Name of the sample in the VCF, if it is not the sample ID.
 
     Returns
     -------
@@ -361,7 +366,6 @@ def vcf_to_table_fc(tc_lookup: Dict[str, float], vcf_file: str, table_file: str,
     """
     table_path = Path(table_file)
     vcf_path = Path(vcf_file)
-    sample = sample.split(".")[0]
 
     sample_tc = tc_lookup.get(sample)
 
@@ -380,7 +384,7 @@ def vcf_to_table_fc(tc_lookup: Dict[str, float], vcf_file: str, table_file: str,
                 continue
 
             if line.startswith("#"):
-                positions = extract_header_positions(line, sample)
+                positions = extract_header_positions(line, vcf_name or sample)
                 chrom_position = positions["chrom"]
                 info_position = positions["info"]
                 start_position = positions["start"]

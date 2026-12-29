@@ -47,6 +47,7 @@ import pandas as pd
 from loguru import logger
 
 import oncokb_token
+import vcf_samples
 from config_loader import (
     get_config,
     get_msi_liquid_threshold,
@@ -535,6 +536,34 @@ def _check_referenced_vcfs(issues: Issues, sample_df: pd.DataFrame,
         _check_cnv_vcf_rows(issues, Path(cnv_path), row["SAMPLE_ID"])
 
 
+def _check_vcf_samples(issues: Issues, sample_df: pd.DataFrame, input_path: Path,
+                       analysis_type: Optional[str]) -> None:
+    """Match the VCFs to the samples as the run does (see vcf_samples)."""
+    folder = input_path.is_dir()
+    for kind, column in (("SNV", "snv_path"), ("CNV", "cnv_path")):
+        if (column not in sample_df.columns or "SAMPLE_ID" not in sample_df.columns
+                or analysis_type not in (None, kind.lower())):
+            continue
+        if folder:
+            vcfs = sorted((input_path / kind).glob("*.vcf"))
+        else:
+            paths = {p.strip() for p in sample_df[column]}
+            vcfs = [Path(p) for p in sorted(paths)
+                    if p.endswith(".vcf") and Path(p).is_file()]
+        try:
+            matches = vcf_samples.match_vcfs(vcfs, sample_df, column, folder=folder)
+        except (OSError, ValueError) as err:
+            _fail(issues, str(err))
+            continue
+        other_names = [
+            f"{m.sample_id}: {file} contains the sample {m.vcf_name}"
+            for file, m in matches.items() if m.vcf_name != m.sample_id]
+        if other_names:
+            _warn(issues, f"{kind} VCFs with a sample name other than the "
+                  f"SAMPLE_ID, check that they are the right ones: "
+                  f"{'; '.join(other_names)}")
+
+
 # ------------------------------------------------- update/extract/remove
 
 def _check_study_folder(issues: Issues, path: str, label: str) -> bool:
@@ -641,7 +670,7 @@ def run_preflight_checks(
     analysis_type: Optional[str], overwrite_output: bool, resume: bool,
     sigma: bool, update: bool, extract: bool, remove: bool,
     path: Optional[str], new_path: Optional[str],
-    sample_list: Optional[str]) -> bool:
+    sample_list: Optional[str], multiple: bool = False) -> bool:
     """Run every pre-flight check applicable to this invocation and print
     the results (problems only, or a single all-clear line) to stdout.
 
@@ -682,5 +711,9 @@ def run_preflight_checks(
     _check_fusion_tsv(issues, fusion_tsv, sample_df)
     if sample_df is not None:
         _check_referenced_vcfs(issues, sample_df, analysis_type)
+        # The files of a multi-sample VCF exist only once the run splits it
+        if not multiple:
+            _check_vcf_samples(
+                issues, sample_df, Path(varan_input[0]), analysis_type)
 
     return _report(issues)
