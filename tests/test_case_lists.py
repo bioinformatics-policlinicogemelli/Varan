@@ -18,6 +18,7 @@ os.environ["VARAN_CONF"] = str(Path(__file__).resolve().parent / "conf_test.ini"
 import concatenate  # noqa: E402
 import populate_case_lists as cases  # noqa: E402
 import tsv  # noqa: E402
+import ValidateFolder  # noqa: E402
 
 COMBINED = (
     "[Analysis Details]\t\t\nDNA Sample ID\tS1_DNA\t\n{rna}\n"
@@ -100,6 +101,35 @@ class CaseListsTest(unittest.TestCase):
             path.write_text(COMBINED.format(rna=rna, fusion=fusion))
             self.assertIs(tsv.is_rna_analysed(path), expected, (rna, fusion))
         self.assertFalse(tsv.is_rna_analysed(self.dir / "missing.tsv"))
+
+    def test_table_kept_when_no_sample_has_mutations(self):
+        (self.dir / "maf").mkdir()
+        for name in ("001", "S2"):
+            self.write(f"maf/{name}.vcf.maf",
+                       ["#version 2.4", "Hugo_Symbol\tTumor_Sample_Barcode"])
+        concatenate.concatenate_main("", self.dir, "maf", False)
+        self.assertEqual(
+            (self.dir / "data_mutations_extended.txt").read_text(),
+            "Hugo_Symbol\tTumor_Sample_Barcode\n")
+
+    def test_table_without_rows_kept_only_if_analysed(self):
+        table = self.dir / "data_mutations_extended.txt"
+        # "gone" was analysed but is no longer in the study
+        for profiled, kept in ((["001", "gone"], True), (["gone"], False),
+                               ([], False), (None, False)):
+            with self.subTest(profiled=profiled):
+                self.study(["001", "S2"])
+                ValidateFolder.check_all_data(
+                    self.dir, profiled and {"sequenced": profiled})
+                self.assertEqual(table.exists(), kept)
+
+    def test_no_table_without_a_header(self):
+        (self.dir / "maf").mkdir()
+        self.write("maf/S1.vcf.maf", ["#version 2.4"])
+        concatenate.concatenate_main("", self.dir, "maf", False)
+        self.assertFalse((self.dir / "data_mutations_extended.txt").exists())
+        self.assertFalse(
+            (self.dir / "maf" / "data_mutations_extended.txt").exists())
 
     def test_sequenced_samples(self):
         def maf(name, text="Hugo_Symbol\n"):

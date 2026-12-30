@@ -143,7 +143,8 @@ def delete_main(oldpath: str, removepath: str, output: str,
             if file.is_file():
                 copy_content(file, Path(output))
 
-        check_all_data(output)
+        profiled = profiled_from_case_lists([oldpath])
+        check_all_data(output, profiled)
         remove_meta(output)
 
         stage = "Creating tables"
@@ -151,8 +152,7 @@ def delete_main(oldpath: str, removepath: str, output: str,
         study_info.append(oldpath)
         study_info.append(no_out)
 
-        meta_case_main(cancer, output, study_info, study_id,
-                       profiled_from_case_lists([oldpath]))
+        meta_case_main(cancer, output, study_info, study_id, profiled)
 
         stage = "Copying MAF files"
         zip_maf = check_bool(config.get("Zip", "ZIP_MAF"))
