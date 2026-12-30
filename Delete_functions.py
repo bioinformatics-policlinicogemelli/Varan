@@ -106,7 +106,7 @@ def delete_clinical_patient(
 
     filtered = file[~file.iloc[:, 0].astype(str).isin(patient_ids)]
     output_path = Path(output_folder) / "data_clinical_patient.txt"
-    filtered.to_csv(output_path, index=False, sep="\t", na_rep="NaN")
+    filtered.to_csv(output_path, index=False, sep="\t")
 
 
 def delete_cna_hg19(file_path: str, sample_ids: list[str], output_folder: str) -> None:
