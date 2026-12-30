@@ -40,6 +40,7 @@ import pandas as pd
 from loguru import logger
 
 import sv_columns
+from populate_case_lists import profiled_from_case_lists
 from sample_ids import ID_DTYPES
 from versioning import (
     create_newest_version_folder,
@@ -314,6 +315,26 @@ def update_exon_brca_cna(oldfile_path: str,
     logger.info("data_exon_brca_cna.txt updated!")
 
 
+def reanalysed_samples(newfile_path: str, data_type: str,
+                       samples_with_rows: pd.Series) -> set[str]:
+    """Return the samples analysed again in the new study for a data type.
+
+    A sample analysed without events has no rows in the new table: only the
+    case list of the new study tells that its old rows must be replaced.
+
+    Args:
+        newfile_path (str): Path to the table of the new study.
+        data_type (str): "sequenced" or "sv" (see PROFILED_CASE_LISTS).
+        samples_with_rows (pd.Series): Sample IDs in the new table.
+
+    Returns:
+        set[str]: The sample IDs.
+
+    """
+    profiled = profiled_from_case_lists([str(Path(newfile_path).parent)])
+    return set(samples_with_rows.dropna()) | set(profiled[data_type])
+
+
 def update_mutations(oldfile_path: str,
                      newfile_path: str,
                      output_folder: str) -> None:
@@ -323,8 +344,8 @@ def update_mutations(oldfile_path: str,
     insert new rows with the samples' mutation data founded inside the new txt file
     and save the updated file.
 
-    Any sample (Tumor_Sample_Barcode) present in both files is treated as
-    fully reprocessed: all of its old rows are dropped before merging.
+    Any sample analysed for mutations in the new study, even if none was found,
+    is treated as fully reprocessed: all of its old rows are dropped before merging.
     Relying on old and new rows to be byte-identical on the Hugo_Symbol:n_AF
     column range to collapse via drop_duplicates is fragile across two
     independent annotation runs (a changed ONCOTREE_CODE, a ClinVar/VEP/
@@ -346,7 +367,11 @@ def update_mutations(oldfile_path: str,
     old = pd.read_csv(oldfile_path, sep="\t", dtype=str)
     new = pd.read_csv(newfile_path, sep="\t", dtype=str)
 
-    updated_samples = set(old["Tumor_Sample_Barcode"]) & set(new["Tumor_Sample_Barcode"])
+    updated_samples = set(old["Tumor_Sample_Barcode"]) & reanalysed_samples(
+        newfile_path, "sequenced", new["Tumor_Sample_Barcode"])
+    if updated_samples:
+        logger.info(f"Mutations of {len(updated_samples)} sample(s) replaced "
+                    "with the new analysis")
     old = old[~old["Tumor_Sample_Barcode"].isin(updated_samples)]
 
     updated = pd.concat([old, new], ignore_index=True)
@@ -364,9 +389,9 @@ def update_sv(oldfile_path: str,
     insert new rows with the samples' SV data founded inside the new txt file
     and save the updated file named 'data_sv.txt' in the specified 'output_folder'.
 
-    Any sample (Sample_Id) present in both files is treated as fully
-    reprocessed: all of its old rows are dropped before merging, rather
-    than relying on the row-content dedup below (which matches cBioPortal's
+    Any sample analysed for structural variants in the new study, even if none
+    was found, is treated as fully reprocessed: all of its old rows are dropped
+    before merging, rather than relying on the row-content dedup below (which matches cBioPortal's
     own uniqueness rules, not sample identity) to catch a re-annotated
     sample whose fusion/splice calls changed - a call that disappeared
     between runs would otherwise never collide with anything and would be
@@ -389,8 +414,9 @@ def update_sv(oldfile_path: str,
     df_old = pd.read_csv(oldfile_path, sep="\t", dtype=str)
     df_new = pd.read_csv(newfile_path, sep="\t", dtype=str)
 
-    # A sample present in both: the new analysis replaces its old SV rows.
-    updated_samples = set(df_old["Sample_Id"]) & set(df_new["Sample_Id"])
+    # A sample analysed again: the new analysis replaces its old SV rows.
+    updated_samples = set(df_old["Sample_Id"]) & reanalysed_samples(
+        newfile_path, "sv", df_new["Sample_Id"])
     if updated_samples:
         logger.info(f"SV data of {len(updated_samples)} sample(s) replaced "
                     "with the new analysis")
