@@ -108,7 +108,8 @@ def update_main(oldpath: str, newpath: str,
         for file in file_names:
             safe_check_file(oldpath, newpath, output, file)
 
-        check_all_data(output)
+        profiled = profiled_from_case_lists([oldpath, newpath])
+        check_all_data(output, profiled)
         remove_meta(output)
 
         stage = "Creating tables"
@@ -116,8 +117,7 @@ def update_main(oldpath: str, newpath: str,
         study_info.append(oldpath)
         study_info.append(no_out)
 
-        meta_case_main(cancer, output, study_info, study_id,
-                       profiled_from_case_lists([oldpath, newpath]))
+        meta_case_main(cancer, output, study_info, study_id, profiled)
 
         stage = "Copying MAF files"
         copy_maf_flag = check_bool(config.get("Zip", "COPY_MAF"))

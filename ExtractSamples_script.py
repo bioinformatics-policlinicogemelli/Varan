@@ -135,15 +135,15 @@ def extract_main(oldpath: str,
 
         extract_all_data(oldpath, sample_ids, output)
 
-        check_all_data(output)
+        profiled = profiled_from_case_lists([oldpath])
+        check_all_data(output, profiled)
         remove_meta(output)
 
         stage = "Creating tables"
         cancer, study_info = extract_info_from_meta(oldpath)
         study_info.append(oldpath)
         study_info.append(no_out)
-        meta_case_main(cancer, output, study_info, study_id,
-                       profiled_from_case_lists([oldpath]))
+        meta_case_main(cancer, output, study_info, study_id, profiled)
 
         stage = "Copying MAF files"
         zip_maf_set = config.get("Zip", "ZIP_MAF")

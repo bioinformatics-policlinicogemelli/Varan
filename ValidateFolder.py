@@ -54,6 +54,7 @@ from loguru import logger
 from config_loader import get_config
 from Create_graphs import create_barplots
 from filter_clinvar import check_bool
+from populate_case_lists import add_profiled
 from write_report import write_report_main
 from sample_ids import ID_DTYPES
 
@@ -511,16 +512,22 @@ def remove_meta(output: str | Path) -> None:
                 meta_path.unlink()
 
 
-def check_all_data(output_folder: str | Path) -> None:
+def check_all_data(
+    output_folder: str | Path,
+    profiled: dict[str, list[str]] | None = None) -> None:
     """Check data files in the specified output folder.
 
     For each file in the list, if the file exists and contains only one data row,
-    it is considered incomplete or invalid and is deleted.
+    it is considered incomplete or invalid and is deleted. The mutation table is
+    kept with only the header if samples of the study were analysed for mutations:
+    without it cBioPortal shows them as not profiled.
 
     Parameters:
     ----------
     output_folder : str or Path
         Path to the directory containing the data files to be checked.
+    profiled : dict[str, list[str]], optional
+        Samples analysed, per data type (see profiled_from_case_lists).
 
     """
     output_folder = Path(output_folder)
@@ -540,6 +547,12 @@ def check_all_data(output_folder: str | Path) -> None:
             try:
                 file_df = pd.read_csv(file_path, sep="\t", dtype=ID_DTYPES)
                 if len(file_df) < 1:
+                    if (filename == "data_mutations_extended.txt"
+                            and add_profiled(output_folder, [],
+                                             (profiled or {}).get("sequenced"))):
+                        logger.info("No mutations in the samples analysed for them: "
+                                    "data_mutations_extended.txt has only the header")
+                        continue
                     file_path.unlink()
             except pd.errors.EmptyDataError as e:
                 logger.warning(f"{filename} is empty or unreadable ({e}). Removing it.")

@@ -242,9 +242,14 @@ def concatenate_main(
     logger.info("Checking data_mutations_extended...")
     with output_file.open() as data_mut:
         all_data_mut = data_mut.readlines()
-        if (len(all_data_mut) <= 1):
+        if not all_data_mut:
             output_file.unlink()
             logger.warning("data_mutations_extended is empty. File removed.")
+        elif len(all_data_mut) == 1:
+            # The samples were analysed: with the table in the study cBioPortal
+            # shows them as profiled without mutations, not as not profiled
+            logger.warning("No mutations left: data_mutations_extended.txt has "
+                           "only the header.")
 
     if output_file.exists():
         data_mut = pd.read_csv(output_file, sep="\t", dtype=str)
