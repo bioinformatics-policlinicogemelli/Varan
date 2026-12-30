@@ -105,7 +105,7 @@ def extract_clinical_patient(oldpath: str,
 
     extracted = pd.concat([header, extracted])
     outpath=Path(output_folder) / "data_clinical_patient.txt"
-    extracted.to_csv(outpath, index=False, sep="\t", header=False, na_rep="NaN")
+    extracted.to_csv(outpath, index=False, sep="\t", header=False)
 
 
 def extract_cna_hg19(file_path: str,

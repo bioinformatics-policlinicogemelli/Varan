@@ -106,7 +106,7 @@ def update_clinical_samples(oldfile_path: str,
     #final
     final_patient = pd.concat([final_head, final_body], axis=0)
     outpath=Path(output_folder) / "data_clinical_sample.txt"
-    final_patient.to_csv(outpath, header=False, index=False, sep="\t", na_rep="NaN")
+    final_patient.to_csv(outpath, header=False, index=False, sep="\t")
     logger.info("data_clinical_sample.txt updated!")
 
 
@@ -165,7 +165,7 @@ def update_clinical_patient(oldfile_path: str,
     #final
     final_patient = pd.concat([final_head, final_body], axis=0)
     outpath=Path(output_folder) / "data_clinical_patient.txt"
-    final_patient.to_csv(outpath, header=False, index=False, sep="\t", na_rep="NaN")
+    final_patient.to_csv(outpath, header=False, index=False, sep="\t")
     logger.info("data_clinical_patient.txt updated!")
 
 
